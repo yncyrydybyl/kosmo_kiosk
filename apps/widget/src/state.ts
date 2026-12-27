@@ -672,7 +672,10 @@ export class Store {
   check(c: BotCmd): string | null {
     if (!this.season || !this.sim) return "no season";
     if (this.sim.ended || now() >= seasonEnd(this.season)) return "season over";
-    const r = clone(this.view ?? this.sim);
+    // a cheap copy: only my player and the orders can change in a check
+    const base = this.view ?? this.sim;
+    const r: SimRoom = { ...base, players: { ...base.players }, orders: clone(base.orders), moonOwner: base.moonOwner.slice() };
+    if (base.players[this.me]) r.players[this.me] = clone(base.players[this.me]!);
     const cmd = { ...c, cid: "~check" } as Cmd;
     return this.applyPending(r, [cmd])[0] ?? null;
   }

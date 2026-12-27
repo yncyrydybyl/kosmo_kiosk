@@ -5,14 +5,46 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#2b2f63" />
     <title>Kosmo Kiosk</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M18 88q-4-46 32-46t32 46z' fill='%235ff2c3' stroke='%23231a33' stroke-width='6' stroke-linejoin='round'/%3E%3Cpath d='M50 42q-2-14 8-22' fill='none' stroke='%23231a33' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='60' cy='18' r='7' fill='%23ff5fa2' stroke='%23231a33' stroke-width='5'/%3E%3Ccircle cx='40' cy='66' r='5' fill='%23231a33'/%3E%3Ccircle cx='60' cy='66' r='5' fill='%23231a33'/%3E%3C/svg%3E" />
     <style>
       html, body { margin: 0; height: 100%; background: #2b2f63; color: #fff4e3; }
+      #splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        padding: 24px; box-sizing: border-box; text-align: center; background: radial-gradient(circle at 50% 40%, #3a3f80, #20224d 75%); transition: opacity .35s; }
+      #splash.gone { opacity: 0; pointer-events: none; }
+      #splash svg { width: 110px; height: 110px; overflow: visible; }
+      #splash h1 { margin: 0; font: 600 34px Fredoka, Nunito, system-ui, sans-serif; letter-spacing: .5px; color: #fff4e3; text-shadow: 0 0 12px #ff5fa2; }
+      #splash p { margin: 0; max-width: 300px; font: 600 16px Nunito, system-ui, sans-serif; color: #fff4e3; opacity: .9; }
+      #splash button { min-height: 52px; padding: 0 30px; border: 3px solid #231a33; border-radius: 999px; background: #ff5fa2; color: #231a33;
+        font: 600 20px Fredoka, Nunito, system-ui, sans-serif; box-shadow: 0 5px 0 #231a33; cursor: pointer; }
+      #splash button:active { transform: translateY(4px) scale(1.04, .94); box-shadow: 0 1px 0 #231a33; }
+      #splash button[hidden] { display: none; }
+      /* a Nomling hops: squash, stretch up, hang, land, settle; its antenna wobbles; it blinks */
+      #splash .nom { transform-box: fill-box; transform-origin: 50% 100%; animation: kk-hop 1.15s infinite; }
+      #splash .ant { transform-box: fill-box; transform-origin: 0% 100%; animation: kk-ant 1.15s infinite; }
+      #splash .shadow { transform-box: fill-box; transform-origin: 50% 50%; animation: kk-shadow 1.15s infinite; }
+      #splash .eyes { transform-box: fill-box; transform-origin: 50% 50%; animation: kk-blink 3.4s infinite; }
+      @keyframes kk-hop {
+        0% { transform: scale(1.12, .86); animation-timing-function: cubic-bezier(.3, .6, .4, 1); }
+        14% { transform: translateY(-4px) scale(.93, 1.09); animation-timing-function: cubic-bezier(.2, .7, .4, 1); }
+        42% { transform: translateY(-22px) scale(1, 1); animation-timing-function: cubic-bezier(.6, 0, .9, .5); }
+        70% { transform: translateY(0) scale(1.14, .84); animation-timing-function: cubic-bezier(.3, .6, .4, 1); }
+        84% { transform: scale(.97, 1.03); }
+        100% { transform: scale(1.12, .86); }
+      }
+      @keyframes kk-ant { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-12deg); } 60% { transform: rotate(10deg); } 80% { transform: rotate(-4deg); } }
+      @keyframes kk-shadow { 0%, 70%, 100% { transform: scaleX(1); opacity: .3; } 42% { transform: scaleX(.6); opacity: .12; } }
+      @keyframes kk-blink { 0%, 44%, 50%, 100% { transform: scaleY(1); } 47% { transform: scaleY(.1); } }
+      @media (prefers-reduced-motion: reduce) { #splash .nom, #splash .ant, #splash .shadow, #splash .eyes { animation: none; } #splash { transition: none; } }
     </style>
   </head>
   <body>
-    <div id="splash"></div>
-    <div id="game"></div>
     <div id="ui"></div>
+    <div id="splash" role="status">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><ellipse class="shadow" cx="50" cy="96" rx="30" ry="4" fill="#000"/><g class="nom"><path class="ant" d="M52 40q-2-16 10-24" fill="none" stroke="#231a33" stroke-width="5" stroke-linecap="round"/><circle cx="62" cy="15" r="7" fill="#ff5fa2" stroke="#231a33" stroke-width="4"/><path d="M16 92q-5-52 34-52t34 52z" fill="#5ff2c3" stroke="#231a33" stroke-width="5" stroke-linejoin="round"/><g class="eyes"><circle cx="38" cy="64" r="6" fill="#fff" stroke="#231a33" stroke-width="2.5"/><circle cx="60" cy="64" r="6" fill="#fff" stroke="#231a33" stroke-width="2.5"/><circle cx="39" cy="65" r="2.6" fill="#231a33"/><circle cx="61" cy="65" r="2.6" fill="#231a33"/></g><path d="M43 77q6 5 12 0" fill="none" stroke="#231a33" stroke-width="3" stroke-linecap="round"/></g></svg>
+      <h1>Kosmo Kiosk</h1>
+      <p>…</p>
+      <button type="button" hidden>Open the shop</button>
+    </div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
