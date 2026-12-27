@@ -21,7 +21,7 @@ import { MapView } from "../render/map";
 import { Scene, type SceneFx } from "../render/scene";
 import type { Store, StoreFx } from "../state";
 import {
-  canStillHelp, emptySeen, flyingOrders, gluttonNear, helpersOf, incomingForMe, moonList, nextSwarmAt, openOrders, powerPct, readyRows,
+  canStillHelp, emptySeen, flyingOrders, giftsComing, giftsToMe, gluttonNear, helpersOf, incomingForMe, moonList, nextSwarmAt, openOrders, powerPct, readyRows,
   recap, seasonDay, vehHome, visibleSwarms, zipsHome, type ReadyRow, type Seen,
 } from "./derive";
 import { Fullscreen } from "./fullscreen";
@@ -194,7 +194,8 @@ export class App {
     return JSON.stringify([
       this.tab, getLang(), s.season?.id, r?.ended, n >= (s.season ? seasonEnd(s.season) : Infinity), s.pending.length, s.loaded, this.selMoon, this.join.sent,
       p && [p.bld, p.rcp, p.veh, p.builds.map((j) => j.end), p.research?.end, p.make && [p.make.veh, p.make.n, p.make.done], p.trips.map((x) => x.id + x.landed), p.moons.length, p.look, p.name, p.shift, step(p.res.fizz), step(p.res.crumbs), Math.floor(p.res.jam / 1000)],
-      r && [Object.keys(r.players).length, r.swarms.map((x) => [x.k, !!x.result, n >= x.at]), visibleSwarms(r, n).map((x) => x.k), Object.values(r.orders).map((o) => [o.id, Object.keys(o.joins).length, !!o.shares, n >= o.depart]), r.machine.stage, Math.floor(r.machine.progress / 50), r.moonOwner],
+      r && [Object.keys(r.players).length, r.swarms.map((x) => [x.k, !!x.result, n >= x.at]), visibleSwarms(r, n).map((x) => x.k), Object.values(r.orders).map((o) => [o.id, Object.keys(o.joins).length, !!o.shares, n >= o.depart]), r.machine.stage, Math.floor(r.machine.progress / 50), r.moonOwner,
+        s.me && giftsComing(r, s.me, n).map((x) => x.id), s.me && giftsToMe(r, s.me).map((x) => x.id), p?.swLog[p.swLog.length - 1]?.k],
       s.news.length, s.stateBlocked, s.canSaveState(), s.power ? 1 : 0, this.seen,
     ]);
   }
@@ -310,6 +311,14 @@ export class App {
       case "built": return { icon: buildingIcon(row.b), text: t("ready.built", { what: t("bld." + row.b), n: row.n }), cls: "done", tap: true };
       case "recipe": return { icon: recipeIcon(row.r), text: t("ready.recipe", { what: t("rcp." + row.r), n: row.n }), cls: "done", tap: true };
       case "gift": return { icon: crateIcon(), text: t("ready.gift", { who: esc(s.name(row.from)), what: cargoText(row.cargo) }), cls: "done", tap: true };
+      case "crowd": {
+        const ok = row.unserved === 0;
+        const text = (ok ? t("ready.crowdAll", { n: row.n }) : t("ready.crowdSome", { n: row.n, served: row.served, unserved: row.unserved }))
+          + (row.calmed ? " " + t("ready.crowdCalmed", { n: row.calmed }) : "") + (ok ? "" : " " + t("ready.crowdMore"));
+        return { icon: nomlingIcon(row.swarm % 6, ok ? "cheering" : "chewing"), text, cls: ok ? "done" : "alarm", tap: true };
+      }
+      case "giftComing": return { icon: crateIcon(), text: t("ready.giftComing", { who: esc(s.name(row.from)), t: until(row.arrive) }), cls: "", tap: false };
+      case "over": return { icon: buildingIcon("well"), text: t("ready.over"), cls: "", tap: false };
       case "rushMine": return { icon: nomlingIcon(2, "hungry"), text: t("ready.rushMine", { n: row.n, t: until(row.at) }), cls: "alarm", tap: false };
       case "rushOther": return { icon: nomlingIcon(4, "hungry"), text: t("ready.rushOther", { n: row.n, who: esc(s.name(row.who)), t: until(row.at) }), cls: row.canHelp ? "alarm" : "", tap: false };
       case "serving": return { icon: nomlingIcon(0, "chewing"), text: t("ready.serving", { who: row.who === s.me ? t("you") : esc(s.name(row.who)) }), cls: "", tap: false };
@@ -338,7 +347,16 @@ export class App {
       this.renderSoon();
       return;
     }
+    if (row.k === "crowd") {
+      this.seen.crowd = Math.max(this.seen.crowd ?? -1, row.swarm);
+      this.write(this.seenKey, this.seen);
+      sfx(row.unserved === 0 ? "served" : "nibble");
+      restart(el, "pop-out");
+      this.renderSoon();
+      return;
+    }
     sfx("blip");
+    if (row.k === "over" || row.k === "giftComing") return this.go("coop");
     if (row.k === "rushOther") return void (row.canHelp ? this.helpModal(row.swarm) : this.go("coop"));
     if (row.k === "order") return this.joinModal(row.id);
     if (row.k === "shift") return this.go(row.task === "make" || row.task === "research" ? "garage" : row.task === "claim" ? "map" : row.task === "build" ? "kiosk" : "coop");
@@ -556,6 +574,13 @@ export class App {
               : `<button class="btn small ${can ? "pink" : ""}" data-act="help:${x.k}" data-testid="help-${x.k}"${can ? "" : " disabled"}>${can ? t("coop.help") : t("coop.tooLate")}</button>`}</li>`;
         }).join("")
       : `<li class="muted">${next ? t("coop.noRush", { t: dur(next - n) }) : t("coop.noRushYet")}</li>`;
+    // the result of my last crowd stays readable, even when it came while I was away
+    const last = p.swLog[p.swLog.length - 1];
+    const lastHtml = last && !sw.some((x) => x.k === last.k)
+      ? `<li class="rush done" data-testid="last-crowd"><img src="${nomlingIcon(last.k % 6, last.unserved === 0 ? "cheering" : "chewing")}" alt="">
+          <div class="grow"><b>${t("coop.lastCrowd")}</b>
+          <small>${t("swarm.served", { n: last.served })}${last.calmed ? " · " + t("swarm.calmed", { n: last.calmed }) : ""}${last.unserved ? " · " + t("swarm.nibbled", { n: last.unserved }) : ""}</small></div></li>`
+      : "";
     // Big Orders
     const open = openOrders(r, n);
     const flying = flyingOrders(r, s.me, n);
@@ -596,7 +621,7 @@ export class App {
       ? `<div class="card warn"><span>${t("openState.why")}</span><button class="btn small" data-act="open-state">${t("openState.go")}</button></div>`
       : "";
     return `${openState}
-      <div class="card"><h3>${t("coop.rushes")}</h3><ul class="list">${rush}</ul></div>
+      <div class="card"><h3>${t("coop.rushes")}</h3><ul class="list">${rush}${lastHtml}</ul></div>
       <div class="card"><h3>${t("coop.orders")}</h3><small class="muted">${t("coop.orderHint")}</small><ul class="list">${orderRows || `<li class="muted">${t("coop.noOrders")}</li>`}</ul>
         <button class="btn mint" data-act="order-open" data-testid="order-open"${lvl < ORDER_LEVEL || mineOpen ? " disabled" : ""}>${lvl < ORDER_LEVEL ? `${t("coop.openOrder")} · ${t("lockedAt", { n: ORDER_LEVEL })}` : t("coop.openOrder")}</button></div>
       <div class="card"><h3>${t("coop.gift")}</h3>${giftBtn}</div>

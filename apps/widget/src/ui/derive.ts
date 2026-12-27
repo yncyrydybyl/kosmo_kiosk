@@ -4,7 +4,7 @@
  */
 import {
   BUILDINGS, C, RECIPES, announceTime, homePos, kioskLevel, moons, powerPm, seasonEnd, swarmTimes, travelMs, speedPct,
-  type BuildingId, type Order, type Player, type RecipeId, type Room, type Swarm, type Trip,
+  type BuildingId, type Order, type Player, type RecipeId, type Room, type Swarm, type SwarmLog, type Trip,
 } from "@kosmo/sim";
 import type { Incoming } from "../render/scene";
 
@@ -14,13 +14,18 @@ export interface Seen {
   rcp: Partial<Record<RecipeId, number>>;
   /** gift trip ids already shown */
   gifts: string[];
+  /** highest crowd (swarm k) at my kiosk whose result was acknowledged */
+  crowd: number;
 }
-export const emptySeen = (): Seen => ({ bld: {}, rcp: {}, gifts: [] });
+export const emptySeen = (): Seen => ({ bld: {}, rcp: {}, gifts: [], crowd: -1 });
 
 export type ReadyRow =
   | { k: "built"; b: BuildingId; n: number }
   | { k: "recipe"; r: RecipeId; n: number }
   | { k: "gift"; id: string; from: string; cargo: { fizz: number; crumbs: number; jam: number } }
+  | { k: "crowd"; swarm: number; n: number; served: number; calmed: number; unserved: number }
+  | { k: "giftComing"; id: string; from: string; arrive: number }
+  | { k: "over" }
   | { k: "rushMine"; swarm: number; n: number; at: number }
   | { k: "rushOther"; swarm: number; n: number; at: number; who: string; canHelp: boolean }
   | { k: "serving"; swarm: number; who: string }
@@ -72,6 +77,20 @@ export function giftsToMe(room: Room, me: string): { id: string; from: string; t
   return out.sort((a, b) => b.trip.arrive - a.trip.arrive);
 }
 
+/** gifts aimed at me that are still on their way */
+export function giftsComing(room: Room, me: string, now: number): { id: string; from: string; trip: Trip }[] {
+  const out: { id: string; from: string; trip: Trip }[] = [];
+  for (const [m, p] of Object.entries(room.players)) for (const t of p.trips) if (t.kind === "gift" && t.to === me && !t.landed && t.arrive > now) out.push({ id: t.id, from: m, trip: t });
+  return out.sort((a, b) => a.trip.arrive - b.trip.arrive);
+}
+
+/** the newest crowd result at my kiosk not acknowledged yet (it may have come while I was away) */
+export function unseenCrowd(room: Room, me: string, seen: Seen): SwarmLog | null {
+  const log = room.players[me]?.swLog ?? [];
+  const last = log[log.length - 1];
+  return last && last.k > (seen.crowd ?? -1) ? last : null;
+}
+
 export const openOrders = (room: Room, now: number): Order[] => Object.values(room.orders).filter((o) => !o.shares && o.depart > now).sort((a, b) => a.depart - b.depart);
 export const flyingOrders = (room: Room, me: string, now: number): Order[] =>
   Object.values(room.orders).filter((o) => (o.shares || o.depart <= now) && room.players[me]?.trips.some((t) => t.order === o.id));
@@ -87,9 +106,19 @@ export function readyRows(room: Room, me: string, now: number, seen: Seen, shift
   const p = room.players[me];
   const rows: ReadyRow[] = [];
   if (!p) return rows;
+  const crowd = unseenCrowd(room, me, seen);
+  // season over: nothing to do any more but look at what happened
+  if (room.ended || now >= seasonEnd(room.season)) {
+    if (crowd) rows.push({ k: "crowd", swarm: crowd.k, n: crowd.n, served: crowd.served, calmed: crowd.calmed, unserved: crowd.unserved });
+    for (const g of giftsToMe(room, me)) if (!seen.gifts.includes(g.id)) rows.push({ k: "gift", id: g.id, from: g.from, cargo: g.trip.cargo! });
+    rows.push({ k: "over" });
+    return rows.slice(0, 4);
+  }
   const inc = incomingForMe(room, me, now);
   if (inc?.practice) rows.push({ k: "practice", at: inc.at });
+  if (crowd) rows.push({ k: "crowd", swarm: crowd.k, n: crowd.n, served: crowd.served, calmed: crowd.calmed, unserved: crowd.unserved });
   for (const s of visibleSwarms(room, now)) {
+    if (s.result && s.target === me && crowd?.k === s.k) continue; // the result row says it all
     if (s.result || now >= s.at) {
       if (!s.result || now < s.at + C.FINAL_GRACE) rows.push({ k: "serving", swarm: s.k, who: s.target });
       continue;
@@ -100,6 +129,7 @@ export function readyRows(room: Room, me: string, now: number, seen: Seen, shift
   for (const b of BUILDINGS) if (p.bld[b] > (seen.bld[b] ?? startLevel(b))) rows.push({ k: "built", b, n: p.bld[b] });
   for (const r of RECIPES) if (p.rcp[r] > (seen.rcp[r] ?? 0)) rows.push({ k: "recipe", r, n: p.rcp[r] });
   for (const g of giftsToMe(room, me)) if (!seen.gifts.includes(g.id)) rows.push({ k: "gift", id: g.id, from: g.from, cargo: g.trip.cargo! });
+  for (const g of giftsComing(room, me, now)) rows.push({ k: "giftComing", id: g.id, from: g.from, arrive: g.trip.arrive });
   for (const o of openOrders(room, now)) if (!o.joins[me] && o.depart - now < C.HOUR && kioskLevel(p) >= 4) rows.push({ k: "order", id: o.id, moon: o.moon, depart: o.depart });
   if (rows.length < 4) {
     const i = p.shift.tasks.findIndex((_, j) => !shiftDone(j));
