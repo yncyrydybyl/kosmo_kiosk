@@ -18,7 +18,9 @@ export function kioskLevel(p: Pick<Player, "bld">): number {
 export function humDemand(p: Pick<Player, "bld">): number {
   return HUM_NEED[p.bld.well]! + HUM_NEED[p.bld.quarry]! + HUM_NEED[p.bld.press]!;
 }
-export const humSupply = (p: Pick<Player, "bld">) => HUM_GIVE[p.bld.wheel]!;
+/** the kiosk itself hums a little, so a first Fizz Well runs before any Hamster Wheel */
+export const BASE_HUM = 12;
+export const humSupply = (p: Pick<Player, "bld">) => BASE_HUM + HUM_GIVE[p.bld.wheel]!;
 
 /** power factor in per mille */
 export function powerPm(p: Pick<Player, "bld">): number {
