@@ -265,6 +265,7 @@ const en = {
   "medal.jingle_master": "Jingle Master",
   "medal.vending_legend": "Vending Legend",
 
+  "time.d": "{d} d {h} h",
   "time.h": "{h} h {m} min",
   "time.m": "{m} min",
   "time.s": "{s} s",
@@ -588,6 +589,7 @@ const de: Record<Key, string> = {
   "medal.jingle_master": "Bimmelmeister",
   "medal.vending_legend": "Automatenlegende",
 
+  "time.d": "{d} T. {h} Std.",
   "time.h": "{h} Std. {m} Min.",
   "time.m": "{m} Min.",
   "time.s": "{s} Sek.",
@@ -700,12 +702,17 @@ export const getLang = () => lang;
 export function t(k: Key | string, vars: Record<string, string | number> = {}): string {
   const d = DICTS[lang] as Record<string, string>;
   const s = d[k] ?? (en as Record<string, string>)[k] ?? k;
-  return s.replace(/\{(\w+)\}/g, (_, v: string) => String(vars[v] ?? ""));
+  // "3 Min." + "." → one full stop
+  return s.replace(/\{(\w+)\}(\.?)/g, (_, v: string, dot: string) => {
+    const val = String(vars[v] ?? "");
+    return dot && val.endsWith(".") ? val : val + dot;
+  });
 }
 
 /** "2 h 05 min", "12 min", "40 s" */
 export function dur(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
+  if (s >= 48 * 3600) return t("time.d", { d: Math.floor(s / 86400), h: Math.floor((s % 86400) / 3600) });
   if (s >= 3600) return t("time.h", { h: Math.floor(s / 3600), m: String(Math.floor((s % 3600) / 60)).padStart(2, "0") });
   if (s >= 60) return t("time.m", { m: Math.ceil(s / 60) });
   return t("time.s", { s });

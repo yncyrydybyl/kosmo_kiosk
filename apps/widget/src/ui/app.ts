@@ -57,6 +57,7 @@ export class App {
   private seen: Seen;
   private seenKey: string;
   private sig = "";
+  private screen = "";
   private renderTimer = 0;
   private selMoon = -1;
   private fs: Fullscreen;
@@ -209,7 +210,10 @@ export class App {
         b.setAttribute("aria-pressed", String(on));
       });
       const view = document.getElementById("view")!;
-      const keep = view.scrollTop;
+      // a different screen (join → kiosk, another tab) starts at the top
+      const screen = `${this.tab}:${!!this.store.season}:${!!this.store.mine()}`;
+      const keep = screen === this.screen ? view.scrollTop : 0;
+      this.screen = screen;
       view.innerHTML = this.viewHtml();
       view.scrollTop = keep;
       document.getElementById("ready")!.innerHTML = this.readyHtml();

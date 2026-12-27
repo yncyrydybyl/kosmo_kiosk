@@ -240,10 +240,10 @@ export class Scene {
   private layout() {
     const { W, H } = this;
     // a short band (Element's pinned drawer): a smaller planet, the kiosk stays readable
-    this.R = Math.max(30, Math.min(W * 0.3, H * 0.33));
+    // the kiosk, its sign and the bubble must fit above; the planet may sink below the bottom edge
+    this.R = Math.max(26, Math.min(W * 0.28, H / 2.85));
     this.cx = W / 2;
-    this.cy = H - this.R * 1.02;
-    if (this.cy < this.R * 1.9) this.cy = Math.min(H - this.R * 0.55, this.R * 1.9);
+    this.cy = Math.round(this.R * 2.38);
     const R = this.R;
     this.texPx = R;
     // sky: night gradient bands and stars
@@ -313,13 +313,14 @@ export class Scene {
       this.kioskSpr.texture = this.t(`kiosk${s.sign}:${s.awning}`, K, (g) => kiosk(g, col, s.awning));
       this.kioskSpr.width = this.kioskSpr.height = K;
       this.sign.text = s.name || "Kosmo";
-      this.sign.style.fill = col;
-      this.sign.style.fontSize = Math.max(9, K * 0.11);
+      this.sign.style.fill = "#ffffff";
+      this.sign.tint = col;
+      this.sign.style.fontSize = Math.max(9, K * 0.13);
       this.sign.style.dropShadow = { color: col, blur: K * 0.04, distance: 0, alpha: 0.9, angle: 0 };
-      const maxW = K * 0.54;
+      const maxW = K * 0.52;
       this.sign.scale.set(1);
       if (this.sign.width > maxW) this.sign.scale.set(maxW / this.sign.width);
-      this.sign.y = -K * 0.94 + K * 0.15;
+      this.sign.y = -K * 0.94 + K * 0.15 + K * 0.005;
     }
     this.drawStock(s, K);
     this.syncVehicles(s.home);
@@ -441,13 +442,14 @@ export class Scene {
   }
 
   private setMood(n: Nom, mood: Face) {
-    if (n.mood === mood) return;
+    if (n.mood === mood || n.root.destroyed) return;
     n.mood = mood;
     const size = this.R * 0.36;
     n.face.texture = this.t("nf:" + mood, size, (g) => nomlingFace(g, mood));
   }
 
   private leave(n: Nom, happy: boolean) {
+    if (n.root.destroyed || n.leaving) return;
     n.leaving = performance.now();
     const x0 = n.root.x, y0 = n.root.y;
     const dx = (n.root.x - this.cx) * 0.8;
@@ -722,8 +724,10 @@ export class Scene {
         this.bubbleBg.roundRect(-w / 2, -h / 2, w, h, h / 2).fill("#fff4e3").stroke({ color: INK, width: 2 });
         this.bubbleBg.moveTo(-6, h / 2 - 1).lineTo(0, h / 2 + 8).lineTo(6, h / 2 - 1).fill("#fff4e3");
       }
-      this.bubble.x = this.cx;
-      this.bubble.y = Math.max(this.bubbleText.height, this.cy - this.R * 2.3);
+      // beside the kiosk, never over its sign; the tail points at the shop
+      const bw = this.bubbleBg.width / 2;
+      this.bubble.x = Math.max(bw + 4, this.cx - this.R * 1.25);
+      this.bubble.y = Math.max(this.bubbleBg.height / 2 + 4, this.cy - this.R * 1.95);
       this.bubble.scale.set(reduced ? 1 : 1 + 0.03 * Math.sin(now / 300) * (show && inc && inc.at - st!.now < 600_000 ? 1 : 0));
     }
   }
