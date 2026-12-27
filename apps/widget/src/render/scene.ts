@@ -54,7 +54,7 @@ export type SceneFx =
   | { k: "stage"; stage: number }
   | { k: "moon" };
 
-type Tw = { t0: number; dur: number; step: (k: number) => void; done?: () => void; ease: (k: number) => number };
+type Tw = { t0: number; dur: number; step: (k: number) => void; done?: () => void; ease: (k: number) => number; owner?: Container };
 const easeOut = (k: number) => 1 - (1 - k) ** 3;
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
 const easeBack = (k: number) => {
@@ -196,7 +196,13 @@ export class Scene {
     this.sign.anchor.set(0.5);
     this.bubbleText.anchor.set(0.5);
     this.layout();
-    this.app.ticker.add(() => this.tick());
+    this.app.ticker.add(() => {
+      try {
+        this.tick();
+      } catch (e) {
+        console.warn("[scene] tick", e); // keep the planet moving whatever one frame did
+      }
+    });
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
     this.ready = true;
@@ -386,7 +392,7 @@ export class Scene {
         if (this.state && this.lastT > 0 && this.parked.length > 0) {
           s.scale.set(0);
           const full = pos.size / s.texture.width;
-          this.tween(motion.dur(320), (k) => s.scale.set(full * k), easeBack);
+          this.tween(motion.dur(320), (k) => s.scale.set(full * k), easeBack, undefined, s);
           p.sp.vq = 4;
         }
       }
@@ -403,7 +409,7 @@ export class Scene {
         }, easeIn, () => {
           p.s.destroy();
           this.parked = this.parked.filter((x) => x !== p);
-        });
+        }, p.s);
       }
     }
   }
@@ -460,7 +466,7 @@ export class Scene {
     }, easeIn, () => {
       n.root.destroy({ children: true });
       this.nomList = this.nomList.filter((x) => x !== n);
-    });
+    }, n.root);
   }
 
   // ------------------------------------------------------------------ effects
@@ -493,7 +499,7 @@ export class Scene {
     live.forEach((n, i) => {
       const happy = i < happyCount;
       this.setMood(n, happy ? "cheering" : "chewing");
-      if (happy) this.tween(motion.dur(420), (k) => (n.root.y = n.near.y - Math.sin(k * Math.PI) * this.R * 0.25), (k) => k);
+      if (happy) this.tween(motion.dur(420), (k) => (n.root.y = n.near.y - Math.sin(k * Math.PI) * this.R * 0.25), (k) => k, undefined, n.root);
       else for (let j = 0; j < 3; j++) setTimeout(() => this.puff(n.root.x, n.root.y - this.R * 0.1), motion.wait(j * 260));
       setTimeout(() => this.leave(n, happy), motion.wait(happy ? 900 + i * 40 : 1500 + i * 40));
     });
@@ -523,10 +529,10 @@ export class Scene {
     this.tween(motion.dur(650), (k) => (s.y = -size + (y1 + size) * k), easeIn, () => {
       sfx("gift");
       s.scale.set(full * 1.2, full * 0.8);
-      this.tween(motion.dur(300), (k) => s.scale.set(full * (1.2 - 0.2 * k), full * (0.8 + 0.2 * k)), easeOut);
+      this.tween(motion.dur(300), (k) => s.scale.set(full * (1.2 - 0.2 * k), full * (0.8 + 0.2 * k)), easeOut, undefined, s);
       this.burst(x, y1, 6, [GOLD, PINK]);
-      setTimeout(() => this.tween(motion.dur(500), (k) => (s.alpha = 1 - k), (k) => k, () => s.destroy()), motion.wait(1200));
-    });
+      setTimeout(() => this.tween(motion.dur(500), (k) => (s.alpha = 1 - k), (k) => k, () => s.destroy(), s), motion.wait(1200));
+    }, s);
   }
 
   private burst(x: number, y: number, n: number, cols: string[]) {
@@ -575,7 +581,7 @@ export class Scene {
     this.tween(700, (k) => {
       g.clear();
       g.circle(this.kioskC.x, this.kioskC.y - this.R * 0.4, this.R * (0.3 + 2.2 * k)).stroke({ color: MINT, width: this.R * 0.06 * (1 - k), alpha: 1 - k });
-    }, easeOut, () => g.destroy());
+    }, easeOut, () => g.destroy(), g);
   }
 
   private particle(g: Container, x: number, y: number, vx: number, vy: number, life: number, grav: number, vr = 0) {
@@ -585,8 +591,12 @@ export class Scene {
     this.particles.push({ g, x, y, vx, vy, vr, life, max: life, grav });
   }
 
-  private tween(dur: number, step: (k: number) => void, ease: (k: number) => number, done?: () => void) {
-    this.tweens.push({ t0: performance.now(), dur: Math.max(1, dur), step, ease, done });
+  /**
+   * `owner`: the display object the tween moves. A layout pass (resize) may destroy it while the
+   * tween still runs; such a tween is dropped quietly instead of touching a destroyed object.
+   */
+  private tween(dur: number, step: (k: number) => void, ease: (k: number) => number, done?: () => void, owner?: Container) {
+    this.tweens.push({ t0: performance.now(), dur: Math.max(1, dur), step, ease, done, owner });
   }
 
   // ------------------------------------------------------------------ ticker
@@ -597,15 +607,20 @@ export class Scene {
     this.lastT = now;
     const t = now / 1000;
     const reduced = motion.reduced;
-    // tweens
+    // tweens: one broken tween must never stop the ticker
     if (this.tweens.length) {
       const list = this.tweens;
       this.tweens = [];
       for (const tw of list) {
+        if (tw.owner?.destroyed) continue;
         const k = Math.min(1, (now - tw.t0) / tw.dur);
-        tw.step(tw.ease(k));
-        if (k < 1) this.tweens.push(tw);
-        else tw.done?.();
+        try {
+          tw.step(tw.ease(k));
+          if (k < 1) this.tweens.push(tw);
+          else tw.done?.();
+        } catch (e) {
+          console.warn("[scene] tween dropped", e);
+        }
       }
     }
     // particles
