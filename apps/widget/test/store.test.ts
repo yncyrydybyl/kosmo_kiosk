@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { C, actContent, fold, labName, parseAct, parseCheckpoint, simulateSeason, stateHash, type ActEv } from "@kosmo/sim";
+import { C, Folder, actContent, fold, labName, parseAct, parseCheckpoint, simulateSeason, stateHash, type ActEv } from "@kosmo/sim";
 import { EV, POWER } from "../src/net/capabilities";
 import { resetReported } from "../src/net/marcade";
 import type { RoomEvent } from "../src/net/room";
-import { BATCH_MS, CUT_LAG, FIRST_CHECKPOINT_DELAY, NEWS_EVERY, Store, type StoreFx } from "../src/state";
+import { BATCH_MS, CHECKPOINT_SAFE, CUT_LAG, FIRST_CHECKPOINT_DELAY, NEWS_EVERY, Store, type StoreFx } from "../src/state";
 import { FakeRoom, Hub, MemoryStorage, flush, shuffle, type FakeOpts } from "./helpers";
 
 const T0 = Date.UTC(2026, 11, 27, 9, 0, 0);
@@ -261,6 +261,31 @@ describe("store: late joiners, checkpoints, digests", () => {
     hub.inject({ type: "m.room.member", sender: "@n:x", state_key: "@n:x", event_id: "$join", ts: Date.now(), content: { membership: "join" } });
     await step(5_000);
     expect(hub.sent(EV.digest).length).toBe(before + 1);
+  });
+
+  it("never loses a player whose act is older than someone's checkpoint that misses it", async () => {
+    const hub = new Hub();
+    const a = await player(hub, "@a:x");
+    await found(a);
+    const b = await player(hub, "@b:x");
+    a.command({ k: "look", sign: 1, awning: 2, name: "Ann" });
+    await step(BATCH_MS + 200);
+    b.command({ k: "look", sign: 3, awning: 4, name: "Ben" });
+    await step(BATCH_MS + 200);
+    // a checkpoint of Ann taken "now" by a client that has not seen Ben's act yet
+    const f = new Folder(a.season!);
+    for (const ev of a.seasonActs()) if (ev.sender === "@a:x") f.push(ev);
+    f.runTo(Date.now());
+    const cp = f.checkpoint("@a:x", Date.now())!;
+    expect(cp.at).toBeGreaterThan(a.seasonActs().find((x) => x.sender === "@b:x")!.ts);
+    hub.inject({ type: EV.kiosk, sender: "@a:x", state_key: "@a:x", event_id: "$cp-early", ts: Date.now(), content: cp as unknown as Record<string, unknown> });
+    await step(200);
+    for (const w of [a, b]) {
+      w.refold();
+      expect(Object.keys(w.sim!.players).sort()).toEqual(["@a:x", "@b:x"]);
+    }
+    // my own checkpoints are never later than now - CHECKPOINT_SAFE
+    expect(a.checkpointAt(Date.now() - CHECKPOINT_SAFE)).toBeNull();
   });
 
   it("writes its checkpoint as state, and to the timeline where state is not allowed", async () => {

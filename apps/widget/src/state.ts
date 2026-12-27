@@ -34,7 +34,9 @@ import { DIGEST_EVERY, HELLO_EVERY, JOIN_GRACE, PEER_WINDOW, answerDelay } from 
 export const CHECKPOINT_EVERY = 10 * 60_000;
 /** checkpoints are taken this far in the past, so a slightly late act rarely makes them stale */
 export const CHECKPOINT_SAFE = 3 * 60_000;
-export const FIRST_CHECKPOINT_DELAY = 4_000;
+const ACT_PAGE = 400;
+/** the first checkpoint waits until "now - CHECKPOINT_SAFE" is past my first act */
+export const FIRST_CHECKPOINT_DELAY = 3 * 60_000 + 4_000;
 export const BATCH_MS = 1_200;
 /** the local cut sits this far behind now and is renewed when it gets older than CUT_EVERY */
 export const CUT_LAG = 5 * 60_000;
@@ -169,6 +171,8 @@ export class Store {
   private lastProgress = "";
   private shownRejects = new Set<string>();
   private inflight = 0;
+  /** I have every act of the room (not only the newest page) */
+  fullHistory = false;
 
   constructor(
     public room: Room,
@@ -250,12 +254,14 @@ export class Store {
         safe(this.room.readState(POWER, "")),
         safe(this.room.readState(MEMBER)),
         safe(this.room.readTimeline(EV.season, 20)),
-        safe(this.room.readTimeline(EV.act, 400)),
+        safe(this.room.readTimeline(EV.act, ACT_PAGE)),
         safe(this.room.readTimeline(EV.kiosk, 100)),
         safe(this.room.readTimeline(EV.news, 40)),
         safe(this.room.readTimeline(EV.digest, 5)),
       ]);
       for (const e of [...pl, ...members, ...seasons, ...digests, ...cps, ...cpTl, ...acts, ...news]) this.ingest(e, true);
+      // fewer acts than asked for: this is the whole history (else only checkpoints + recent acts)
+      this.fullHistory = acts.length < ACT_PAGE;
     }
     this.loaded = true;
     this.readyAt = Date.now();
@@ -507,10 +513,27 @@ export class Store {
   private startSet(s: SeasonInfo): Record<string, Checkpoint> {
     const room: Record<string, Checkpoint> = {};
     for (const [m, cp] of Object.entries(this.kiosks)) if (cp.season === s.n && cp.at >= s.start) room[m] = cp;
-    if (!this.cut) return room;
-    const out: Record<string, Checkpoint> = { ...this.cut.cps };
-    for (const [m, cp] of Object.entries(room)) if (cp.at > this.cut.at) out[m] = cp;
+    let out = room;
+    if (this.cut) {
+      out = { ...this.cut.cps };
+      for (const [m, cp] of Object.entries(room)) if (cp.at > this.cut.at) out[m] = cp;
+    }
+    // the fold drops acts before the base (the oldest checkpoint) of players without a checkpoint;
+    // when I know such an act and have the whole history, fold from the season start instead (the
+    // next cut then covers that player)
+    if (this.fullHistory && this.uncovered(out)) return this.cut && !this.uncovered(room) ? room : {};
     return out;
+  }
+
+  private uncovered(set: Record<string, Checkpoint>): boolean {
+    const ats = Object.values(set).map((c) => c.at);
+    if (!ats.length) return false;
+    const base = Math.min(...ats);
+    for (const a of this.seasonActs()) {
+      if (a.ts >= base) break;
+      if (!set[a.sender]) return true;
+    }
+    return false;
   }
 
   /** Fold the current season from scratch (from the cut when it is still valid). */
@@ -828,7 +851,8 @@ export class Store {
         if (cp) return cp;
       }
     }
-    return this.folder.checkpoint(this.me, Date.now());
+    // never a checkpoint later than t: it would hide acts of others that I have not seen yet
+    return this.folder.room.t <= t ? this.folder.checkpoint(this.me, Date.now()) : null;
   }
 
   /** Write my checkpoint (state, or the timeline where state is not allowed). */
