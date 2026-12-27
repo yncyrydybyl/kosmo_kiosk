@@ -33,7 +33,6 @@ export interface LabResult {
   swarms: { k: number; target: string; n: number; result: SwarmLog }[];
   /** kiosk level per player at the end of day 7 */
   levelDay7: Record<string, number>;
-  firstSession: { buildsDone: number; practiceServed: number; practiceN: number };
   rejected: number;
 }
 
@@ -72,7 +71,6 @@ export function simulateSeason(o: LabOptions): LabResult {
   const seen = new Map<number, LabResult["swarms"][number]>();
   const levelDay7: Record<string, number> = {};
   let counter = 0;
-  let firstSession = { buildsDone: 0, practiceServed: 0, practiceN: 0 };
   const day7 = season.start + 7 * C.DAY;
   let day7Done = false;
   const collect = (room: Room) => {
@@ -103,17 +101,10 @@ export function simulateSeason(o: LabOptions): LabResult {
     if (o.keepActs) acts.push(ev);
     f.push(ev);
     f.runTo(v.t);
-    if (v.who === 0 && v.t - season.start < 40 * C.MIN && !firstSession.practiceN) {
-      const p = f.room.players[me];
-      if (p?.practice) firstSession = { buildsDone: p.bld.well + p.bld.wheel + p.bld.quarry, practiceServed: p.practice.served, practiceN: p.practice.n };
-    }
   }
   const end = season.start + days * C.DAY;
   const room = f.runTo(end);
   collect(room);
-  const first = room.players[names[0]!];
-  if (first && !firstSession.practiceN && first.practice) firstSession = { buildsDone: 0, practiceServed: first.practice.served, practiceN: first.practice.n };
-  // builds done within the first 5 minutes of player 1
   return {
     season,
     room,
@@ -122,7 +113,6 @@ export function simulateSeason(o: LabOptions): LabResult {
     finished: room.machine.stage >= 5,
     swarms: [...seen.values()].sort((a, b) => a.k - b.k),
     levelDay7,
-    firstSession,
     rejected: room.rejected.length,
   };
 }
