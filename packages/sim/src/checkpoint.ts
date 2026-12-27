@@ -40,9 +40,10 @@ export function parseCheckpoint(raw: unknown, season?: number): Checkpoint | nul
   if (!intMap(p.bld, BUILDINGS, 0, 20) || !intMap(p.rcp, RECIPES, 0, 5) || !intMap(p.veh, VEHICLES, 0, 999)) return null;
   if (!isInt(p.t, 0, MAXV) || !isInt(p.joined, 0, MAXV) || !isInt(p.regulars, 0, 1e9) || !isInt(p.contrib, 0, MAXV)) return null;
   if (!isStr(p.name, 20) || !isObj(p.look) || !isInt(p.look.sign, 0, 7) || !isInt(p.look.awning, 0, 7)) return null;
-  if (!Array.isArray(p.builds) || p.builds.length > 2 || !Array.isArray(p.trips) || p.trips.length > 64) return null;
+  if (!Array.isArray(p.builds) || p.builds.length > 6 || !Array.isArray(p.trips) || p.trips.length > 64) return null;
   if (!Array.isArray(p.moons) || p.moons.length > 3 || !p.moons.every((m) => isObj(m) && isInt(m.m, 0, 11) && isInt(m.t, 0, MAXV))) return null;
   if (!isObj(p.stats) || !isObj(p.shift) || !Array.isArray(p.swLog) || p.swLog.length > 8) return null;
+  if (!Array.isArray(p.warpAt) || p.warpAt.length > 5 || !p.warpAt.every((x) => isInt(x, 0, MAXV))) return null;
   if (!isInt(p.practiceAt, 0, MAXV) || typeof p.practiceDone !== "boolean" || !isInt(p.lastAct, 0, MAXV)) return null;
   const sh = o.shared;
   if (!isObj(sh) || !isObj(sh.machine) || !Array.isArray(sh.swarms) || sh.swarms.length > 12 || !Array.isArray(sh.orders) || sh.orders.length > 60) return null;

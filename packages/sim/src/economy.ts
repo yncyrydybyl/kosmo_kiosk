@@ -123,7 +123,9 @@ export function home(p: Player, v: VehId): number {
 }
 
 export function fleetMax(p: Player, v: VehId): number {
-  return v === "zip" ? C.ZIP_BASE + C.ZIP_PER_GARAGE * p.bld.garage : 2 + p.bld.garage;
+  if (v === "zip") return C.ZIP_BASE + idiv(C.ZIP_PER_GARAGE_PCT * (p.bld.garage - 1), 100);
+  if (v === "drone") return 1 + idiv(p.bld.garage, 4);
+  return 2 + p.bld.garage;
 }
 
 export const buildSlots = (p: Player) => (p.rcp.warp >= 3 ? 2 : 1);

@@ -60,6 +60,8 @@ export interface SeasonInfo {
 export interface Job {
   /** what is built: building, recipe */
   id: string;
+  /** the level this job reaches */
+  L: number;
   start: number;
   end: number;
   paid: Res;
@@ -168,6 +170,8 @@ export interface Player {
   practiceDone: boolean;
   lastAct: number;
   lastId: string;
+  /** completion times of Warp Wrapping levels (exact speeds for trips replayed from a checkpoint) */
+  warpAt: number[];
   /** results of swarms aimed at this player (last 8) */
   swLog: SwarmLog[];
   practice?: SwarmLog;

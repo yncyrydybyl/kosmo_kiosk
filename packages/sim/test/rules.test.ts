@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  C, Folder, VEH_COST, advance, buildCost, buildTime, candidates, decideTime, fold, foundSeasons, homePos, kioskLevel, moons,
+  C, CAP, Folder, VEH_COST, advance, buildCost, buildTime, candidates, decideTime, fold, foundSeasons, homePos, kioskLevel, moons,
   newPlayer, parseAct, parseCmd, powerPm, resolve, splitLargestRemainder, stageCost, stateHash, swarmSize, swarmTimes, travelMs,
   type ActEv, type Room,
 } from "../src";
@@ -51,14 +51,24 @@ describe("fold rules", () => {
   it("drops unaffordable and forbidden commands everywhere in the same way", () => {
     const acts = [
       act(A, T0 + 1000, [{ k: "build", b: "well" }]),
-      act(A, T0 + 2000, [{ k: "build", b: "quarry" }]), // builder busy
+      act(A, T0 + 2000, [{ k: "build", b: "quarry" }]), // queued behind the well
       act(A, T0 + 3000, [{ k: "build", b: "press" }]), // locked
       act(A, T0 + 4000, [{ k: "make", veh: "zip", n: 20 }]), // garage full
       act(A, T0 + 5000, [{ k: "research", r: "fizzier" }]), // no kitchen
+      act(A, T0 + 6000, [{ k: "build", b: "shelves" }, { k: "build", b: "wheel" }, { k: "build", b: "well" }]),
+      act(A, T0 + 7000, [{ k: "build", b: "shelves" }]), // not enough
     ];
     const r = fold(S, acts, T0 + 10_000);
-    expect(r.players[A]!.builds.map((b) => b.id)).toEqual(["well"]);
-    expect(r.rejected.map((x) => x.reason)).toEqual(["builder busy", "locked", "garage full", "locked"]);
+    const q = r.players[A]!.builds;
+    expect(q.map((b) => b.id + b.L)).toEqual(["well1", "quarry1", "shelves2", "wheel1", "well2"]);
+    // one build slot: each job starts when the one before it is done, levels of one building in order
+    for (let i = 1; i < q.length; i++) expect(q[i]!.start).toBe(q[i - 1]!.end);
+    expect(r.rejected.map((x) => x.reason)).toEqual(["locked", "garage full", "locked", "not enough"]);
+    const rich = richStart([B], undefined, (p) => (p.res = { fizz: 90_000_000, crumbs: 90_000_000, jam: 9_000_000 }));
+    const many = Array.from({ length: C.BUILD_QUEUE + 1 }, (_, i) => act(B, rich.at + 1000 + i, [{ k: "build", b: "well" }]));
+    const rr = foldFrom(rich.cps, many, rich.at + 5000);
+    expect(rr.players[B]!.builds.length).toBe(C.BUILD_QUEUE);
+    expect(rr.rejected.map((x) => x.reason)).toEqual(["queue full"]);
     const spent = buildCost("well", 1);
     expect(r.players[A]!.res.fizz).toBeLessThanOrEqual(C.START_RES.fizz - spent.fizz + 10_000);
   });
@@ -127,7 +137,7 @@ describe("economy", () => {
     p.bld.wheel = 20;
     expect(powerPm(p)).toBe(1000);
     advance(p, T0 + 5 * C.DAY, S.seed, 0);
-    expect(p.res.fizz).toBe(1000 * C.UNIT);
+    expect(p.res.fizz).toBe(CAP[1]! * C.UNIT);
   });
 
   it("kiosk level = building levels / 3, at least 1", () => {
@@ -313,8 +323,8 @@ describe("Big Orders and the machine", () => {
     expect(o.shares).toBeTruthy();
     const units = 3 + 10 + 1;
     const total = Object.values(o.shares!).reduce((a, b) => a + b, 0);
-    expect(total).toBeGreaterThanOrEqual((units * C.ORDER_JAM_BASE * 140) / 100 - 1);
-    expect(total).toBeLessThan((units * (C.ORDER_JAM_BASE + C.ORDER_JAM_SPREAD) * 140) / 100);
+    expect(total).toBeGreaterThanOrEqual((units * C.ORDER_JAM_BASE * 200) / 100 - 1);
+    expect(total).toBeLessThan((units * (C.ORDER_JAM_BASE + C.ORDER_JAM_SPREAD) * 200) / 100);
     expect(o.shares).toEqual(splitLargestRemainder(total, { [A]: 3, [B]: 10, [D]: 1 }));
     // everyone back: the order is gone and the jam is paid
     const end = foldFrom(cps, [open, jb, jd], at + 3 * C.DAY);
@@ -324,7 +334,7 @@ describe("Big Orders and the machine", () => {
     const solo = foldFrom(cps, [open], at + 1900_000).orders[id]!;
     const per = solo.shares![A]! / 3;
     expect(Number.isInteger(per)).toBe(true);
-    expect(total).toBe(Math.floor((units * per * 140) / 100));
+    expect(total).toBe(Math.floor((units * per * 200) / 100));
 
   });
 
@@ -332,7 +342,7 @@ describe("Big Orders and the machine", () => {
     const t = T0 + 5 * C.DAY;
     expect(stageCost(0, {}, t)).toBe(C.STAGE_COST[0]);
     expect(stageCost(0, { [A]: t - 1000 }, t)).toBe(C.STAGE_COST[0]);
-    expect(stageCost(1, { [A]: t - 1000, [B]: t - 2 * C.DAY, [D]: t - 4 * C.DAY }, t)).toBe(C.STAGE_COST[1]! * 2);
+    expect(stageCost(1, { [A]: t - 1000, [B]: t - 2 * C.DAY, [D]: t - 4 * C.DAY }, t)).toBe((C.STAGE_COST[1]! * (100 + C.STAGE_PER_PLAYER_PCT)) / 100);
   });
 
   it("contributions land at the depot and fill the stages", () => {

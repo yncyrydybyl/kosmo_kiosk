@@ -60,14 +60,18 @@ export const C = {
   /** Star Jam per order unit: base + rng mod spread (milli) */
   ORDER_JAM_BASE: 600,
   ORDER_JAM_SPREAD: 400,
+  /** joiner bonus per extra player in percent (capped at 200 %) */
+  ORDER_JOIN_BONUS: 50,
   MOONS: 12,
   ORDER_MOONS: [8, 9, 10, 11] as readonly number[],
   MAX_MOONS: 3,
   MOON_BONUS_PM: 80,
 
   // machine (§3.10): points per stage and active player; 1 point per 10 Fizz/Crumbs, 1 per Star Jam
-  STAGE_COST: [1200, 4000, 9000, 15000, 22000] as readonly number[],
+  STAGE_COST: [400, 2700, 7200, 14000, 25000] as readonly number[],
   STAGE_ACTIVE_WINDOW: 72 * H,
+  /** each extra active player adds this share of the base cost (percent) */
+  STAGE_PER_PLAYER_PCT: 34,
 
   // fold rules (§3.11)
   HOLD_FUTURE: 5 * MIN,
@@ -82,9 +86,11 @@ export const C = {
   MAX_LEVEL: { well: 20, quarry: 20, press: 15, wheel: 20, shelves: 20, garage: 10, kitchen: 5 } as Record<BuildingId, number>,
   RECIPE_MAX: 5,
   BUILD_TIME_CAP: 8 * H,
-  /** fleet limits: zips 4 + 3 per garage level, other vehicles 2 + garage level */
-  ZIP_BASE: 4,
-  ZIP_PER_GARAGE: 3,
+  /** builds waiting or running at once (they start one after another per build slot) */
+  BUILD_QUEUE: 6,
+  /** fleet limits: zips ZIP_BASE + ZIP_PER_GARAGE per garage level, drones 1 per 3 garage levels + 1, others 2 + garage level */
+  ZIP_BASE: 3,
+  ZIP_PER_GARAGE_PCT: 70,
 } as const;
 
 /** Kiosk level needed to build level 1 / upgrade (unlock table, §5). */
@@ -115,7 +121,7 @@ export const HUM_NEED = table(20, 10, (p) => p + 10 + idiv(p, 10));
 export const HUM_GIVE = table(20, 25, (p) => p + 24 + idiv(p, 8));
 
 /** storage cap (units) per Shelves level; Star Jam cap per Shelves level */
-export const CAP = table(20, 1000, (p) => idiv(p * 7, 5));
+export const CAP = table(20, 2000, (p) => idiv(p * 13, 10));
 export const JAM_CAP = table(20, 200, (p) => p + 200 + idiv(p, 5));
 
 interface CostSpec {

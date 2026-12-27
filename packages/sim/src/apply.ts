@@ -44,15 +44,26 @@ export function applyCmd(ctx: Ctx, p: Player | null, m: string, cmd: Cmd, t: num
   switch (cmd.k) {
     case "build": {
       if (!p) return null;
-      const L = p.bld[cmd.b] + 1;
+      const queued = p.builds.filter((j) => j.id === cmd.b);
+      const L = p.bld[cmd.b] + queued.length + 1;
       if (L > C.MAX_LEVEL[cmd.b]) return "max level";
       if (lvl < UNLOCK[cmd.b]) return "locked";
-      if (p.builds.some((j) => j.id === cmd.b)) return "already building";
-      if (p.builds.length >= buildSlots(p)) return "builder busy";
+      if (p.builds.length >= C.BUILD_QUEUE) return "queue full";
       const cost = buildCost(cmd.b, L);
       if (!canPay(p, cost)) return "not enough";
       pay(p, cost);
-      p.builds.push({ id: cmd.b, start: t, end: t + buildTime(cmd.b, L), paid: cost });
+      // lanes = build slots; the job starts when its lane is free and the same building's previous level is done
+      const lanes = Array.from({ length: buildSlots(p) }, () => t);
+      for (const j of p.builds) {
+        let best = 0;
+        for (let i = 1; i < lanes.length; i++) if (lanes[i]! < lanes[best]!) best = i;
+        if (j.end > lanes[best]!) lanes[best] = j.end;
+      }
+      let lane = 0;
+      for (let i = 1; i < lanes.length; i++) if (lanes[i]! < lanes[lane]!) lane = i;
+      let start = lanes[lane]! > t ? lanes[lane]! : t;
+      for (const j of queued) if (j.end > start) start = j.end;
+      p.builds.push({ id: cmd.b, L, start, end: start + buildTime(cmd.b, L), paid: cost });
       return null;
     }
     case "research": {
@@ -65,7 +76,7 @@ export function applyCmd(ctx: Ctx, p: Player | null, m: string, cmd: Cmd, t: num
       const cost = researchCost(cmd.r, L);
       if (!canPay(p, cost)) return "not enough";
       pay(p, cost);
-      p.research = { id: cmd.r, start: t, end: t + researchTime(cmd.r, L), paid: cost };
+      p.research = { id: cmd.r, L, start: t, end: t + researchTime(cmd.r, L), paid: cost };
       return null;
     }
     case "make": {

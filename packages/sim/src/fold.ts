@@ -22,7 +22,7 @@ import { homePos, moons, seasonEnd, travelMs, utcDay } from "./season";
 import { shiftTasks } from "./shift";
 import { botZips, candidates, decideTime, pickTarget, resolve, swarmSize, swarmTimes } from "./swarm";
 import {
-  BUILDINGS, RECIPES, type ActEv, type BuildingId, type Checkpoint, type Cmd, type Machine, type Order, type Player,
+  BUILDINGS, RECIPES, type ActEv, type BuildingId, type Checkpoint, type Cmd, type Job, type Machine, type Order, type Player,
   type RecipeId, type Res, type Room, type SeasonInfo, type Swarm, type SwarmLog, type Trip,
 } from "./types";
 
@@ -59,6 +59,7 @@ export function newPlayer(season: SeasonInfo, id: string, t: number): Player {
     practiceDone: false,
     lastAct: 0,
     lastId: "",
+    warpAt: [],
     swLog: [],
   };
 }
@@ -179,6 +180,7 @@ export class Folder implements Ctx {
         if (!have || mm.t < have.t || (mm.t === have.t && m < have.who)) this.cpMoons.set(mm.m, { who: m, t: mm.t });
       }
     }
+    for (const [m, c] of this.cpMoons) if (c.t <= r.t) r.moonOwner[m] = c.who;
     // swarms already decided at the base time
     let k = 1;
     while (k < this.times.length && decideTime(this.times[k]!) <= r.t) k++;
@@ -223,8 +225,14 @@ export class Folder implements Ctx {
     return homePos(this.seed, m);
   }
   speedOf(m: string): number {
-    const p = this.room.players[m] ?? (this.frozen.get(m)?.player as Player | undefined);
-    return p ? speedPct(p, this.room.machine.stage) : 100;
+    const p = this.room.players[m];
+    if (p) return speedPct(p, this.room.machine.stage);
+    const cp = this.frozen.get(m);
+    if (!cp) return 100;
+    // the frozen player's Warp level at the current time, from its checkpoint's history
+    const t = this.room.t;
+    const warp = cp.player.warpAt.filter((x) => x <= t).length;
+    return speedPct({ ...(cp.player as Player), rcp: { ...cp.player.rcp, warp } }, this.room.machine.stage);
   }
   addTrip(owner: string, tr: Trip) {
     const p = this.room.players[owner];
@@ -309,7 +317,7 @@ export class Folder implements Ctx {
     for (const [m, cp] of this.frozen) consider({ t: cp.at, rank: R_ACTIVATE, id: m, run: () => this.activate(m) });
     for (const m of Object.keys(r.players)) {
       const p = r.players[m]!;
-      for (const j of p.builds) consider({ t: j.end, rank: R_JOB, id: m + "|b|" + j.id, run: () => this.buildDone(p, j.id) });
+      for (const j of p.builds) consider({ t: j.end, rank: R_JOB, id: m + "|b|" + j.id + "|" + String(j.L).padStart(2, "0"), run: () => this.buildDone(p, j) });
       if (p.research) {
         const j = p.research;
         consider({ t: j.end, rank: R_JOB, id: m + "|r|" + j.id, run: () => this.researchDone(p) });
@@ -340,10 +348,11 @@ export class Folder implements Ctx {
     else consider({ t: tr.back, rank: R_BACK, id: tr.id, run: () => this.back(tr, owner) });
   }
 
-  private buildDone(p: Player, id: string) {
+  private buildDone(p: Player, j: Job) {
     this.adv(p, this.room.t);
-    p.builds = p.builds.filter((j) => j.id !== id);
-    p.bld[id as BuildingId] += 1;
+    p.builds = p.builds.filter((x) => x !== j);
+    const b = j.id as BuildingId;
+    if (j.L > p.bld[b]) p.bld[b] = j.L;
   }
   private researchDone(p: Player) {
     this.adv(p, this.room.t);
@@ -351,6 +360,7 @@ export class Folder implements Ctx {
     p.research = null;
     p.rcp[id] += 1;
     p.stats.recipeLevels += 1;
+    if (id === "warp") p.warpAt.push(this.room.t);
   }
   private vehicleDone(p: Player) {
     const mk = p.make!;
@@ -403,7 +413,7 @@ export class Folder implements Ctx {
       let win: boolean;
       if (cpWin && cpWin.t <= t) win = cpWin.who === owner && cpWin.t === t;
       else {
-        const owned = own ? own.moons.length : 0;
+        const owned = this.room.moonOwner.filter((o) => o === owner).length;
         win = this.room.moonOwner[m] === null && owned < C.MAX_MOONS;
       }
       if (win) {
@@ -470,7 +480,7 @@ export class Folder implements Ctx {
     }
     const players = Object.keys(o.joins).length;
     const per = C.ORDER_JAM_BASE + (rngAt(this.seed, o.id, "order") % C.ORDER_JAM_SPREAD);
-    const bonus = 100 + 20 * (players - 1);
+    const bonus = 100 + C.ORDER_JOIN_BONUS * (players - 1);
     const total = idiv(units * per * (bonus > 200 ? 200 : bonus), 100);
     o.shares = splitLargestRemainder(total, w);
     o.sticker = rngAt(this.seed, o.id, "sticker") % 10 === 0;

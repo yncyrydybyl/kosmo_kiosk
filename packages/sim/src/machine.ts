@@ -14,8 +14,9 @@ export function activeIn(lastAct: Record<string, number>, t: number, window: num
   return n;
 }
 
-/** cost of stage s (0-based) at time t: scales with players active in the last 3 days (at least 1) */
+/** cost of stage s (0-based) at time t: grows with every player active in the last 3 days */
 export function stageCost(s: number, lastAct: Record<string, number>, t: number): number {
   const a = activeIn(lastAct, t, C.STAGE_ACTIVE_WINDOW);
-  return (C.STAGE_COST[s] ?? 0) * (a < 1 ? 1 : a);
+  const extra = a > 1 ? a - 1 : 0;
+  return idiv((C.STAGE_COST[s] ?? 0) * (100 + C.STAGE_PER_PLAYER_PCT * extra), 100);
 }

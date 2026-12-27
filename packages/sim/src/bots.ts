@@ -3,7 +3,7 @@
  * is a pure function of the folded room: it never remembers anything between visits.
  */
 import { C, CLAIM_LEVEL, JINGLE_LEVEL, ORDER_LEVEL, UNLOCK, VEH_COST, buildCost, claimCost, researchCost } from "./content";
-import { buildSlots, caps, fleetMax, home, humDemand, humSupply, kioskLevel, speedPct } from "./economy";
+import { caps, fleetMax, home, humDemand, humSupply, kioskLevel, speedPct } from "./economy";
 import { HUM_NEED, HUM_GIVE } from "./content";
 import { idiv } from "./math";
 import { homePos, moons, travelMs } from "./season";
@@ -50,7 +50,7 @@ export function botCmds(room: Room, me: string, t: number, style: BotStyle = DEF
   };
 
   // 1. builds
-  for (let slot = p.builds.length; slot < buildSlots(p) && out.length < 8; slot++) {
+  for (let slot = p.builds.length; slot < C.BUILD_QUEUE && out.length < 8; slot++) {
     const busy = new Set(p.builds.map((j) => j.id));
     for (const c of out) if (c.k === "build") busy.add(c.b);
     const pick = pickBuild(p, lvl, busy, cap);
@@ -161,11 +161,10 @@ export function botCmds(room: Room, me: string, t: number, style: BotStyle = DEF
     const j = Math.max(0, idiv(spendable.jam - 40_000, 1000));
     const barges = Math.min(bargesFree, 10);
     const room3 = barges * C.BARGE_CARGO;
-    let ff = Math.min(f, room3);
-    let cc = Math.min(c, room3 - ff);
-    const jj = Math.min(j, room3 - ff - cc, 30000);
-    ff = Math.min(ff, 30000);
-    cc = Math.min(cc, 30000);
+    // Star Jam first (it counts the most), then Fizz and Crumbs
+    const jj = Math.min(j, room3, 30000);
+    const ff = Math.min(f, room3 - jj, 30000);
+    const cc = Math.min(c, room3 - jj - ff, 30000);
     if (ff + cc + jj >= 200) {
       const need = Math.max(1, ceil(ff + cc + jj, C.BARGE_CARGO));
       out.push({ k: "contribute", fizz: ff, crumbs: cc, jam: jj, barges: Math.min(need, barges) });
