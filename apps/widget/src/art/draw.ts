@@ -556,9 +556,45 @@ export function moonArt(g: Ctx, look: number, order: boolean) {
 /** the depot where the Vending Machine is built, by stage (0..5) */
 export function machine(g: Ctx, stage: number) {
   rrect(g, 24, 86, 52, 8, 3);
-  fill(g, stage >= 1 ? "#c8c8e8" : "rgba(255,255,255,.2)");
+  fill(g, "#c8c8e8");
   ink(g, DET);
-  if (stage < 1) return;
+  if (stage < 1) {
+    // building site: the machine as a glowing blueprint in a scaffold, a big gold star on top,
+    // so the room's shared goal reads as "something big will stand here"
+    rrect(g, 28, 14, 44, 74, 6);
+    fill(g, "rgba(127,211,255,.28)");
+    g.save();
+    g.setLineDash([6, 5]);
+    g.strokeStyle = "#dff4ff";
+    g.lineWidth = 3;
+    g.stroke();
+    g.restore();
+    rrect(g, 33, 20, 26, 46, 3);
+    g.save();
+    g.setLineDash([4, 4]);
+    g.strokeStyle = "rgba(223,244,255,.8)";
+    g.lineWidth = 2;
+    g.stroke();
+    g.restore();
+    // scaffold poles and cross braces
+    for (const x of [20, 80]) {
+      rrect(g, x - 3, 22, 6, 66, 2);
+      fill(g, GOLD);
+      ink(g, DET);
+    }
+    for (const [x0, y0, x1, y1] of [[20, 30, 80, 30], [20, 30, 80, 86], [80, 30, 20, 86]]) {
+      g.beginPath();
+      g.moveTo(x0!, y0!);
+      g.lineTo(x1!, y1!);
+      g.strokeStyle = "rgba(242,184,75,.75)";
+      g.lineWidth = 2.4;
+      g.stroke();
+    }
+    star(g, 50, 13, 12);
+    fill(g, GOLD);
+    ink(g, DET);
+    return;
+  }
   rrect(g, 28, 14, 44, 74, 6);
   fill(g, stage >= 2 ? PINK : "rgba(255,95,162,.35)");
   ink(g);
