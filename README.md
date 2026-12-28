@@ -10,6 +10,12 @@ npm test              # every workspace runs its own vitest (sim: determinism, r
 npm run typecheck
 npm run dev           # widget on :5176 (step 2)
 npx tsx tools/balance/src/run.ts --players 1,3,6 --rhythm 1,2,4 --seeds 16
+
+# e2e (standalone npm project, tests the built dist with the production CSP)
+npm run build -w @kosmo/widget
+cd e2e && npm ci
+npm test                                              # local (two tabs) + sizes (380x700, 1280x720, EN/DE)
+BPC_AGENT_ID=kosmo-e2e npm run test:element           # real Element, 2p, plain + E2EE, late join, reload
 ```
 
 - `packages/sim` (`@kosmo/sim`): the deterministic engine. No DOM, no Math.random, no Date, no floats.
