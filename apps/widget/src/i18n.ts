@@ -31,6 +31,8 @@ const en = {
   "res.hum": "Hum",
   full: "Shelves full!",
   "power.short": "The hamster is out of breath: mines run at {p} %",
+  "res.amount": "{r}: {n} of {c}",
+  "power.ok": "Hum: the hamster runs at full power (100 %)",
   "power.tip": "Build a Hamster Wheel for more Hum.",
   kioskLevel: "Kiosk level {n}",
   lv: "Lv {n}",
@@ -362,6 +364,8 @@ const de: Record<Key, string> = {
   "res.hum": "Summ",
   full: "Regale voll!",
   "power.short": "Der Hamster ist aus der Puste: Die Minen laufen mit {p} %",
+  "res.amount": "{r}: {n} von {c}",
+  "power.ok": "Summ: Der Hamster läuft mit voller Kraft (100 %)",
   "power.tip": "Bau ein Hamsterrad für mehr Summ.",
   kioskLevel: "Kiosk-Stufe {n}",
   lv: "Stufe {n}",
@@ -734,3 +738,14 @@ export function dur(ms: number): string {
 
 /** whole units from milli-units, with a thousands separator */
 export const units = (milli: number) => Math.floor(milli / 1000).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
+
+/** short whole units for a narrow pill: "980", "2.4k" (DE "2,4k"), "24k", "1.2M"; always rounded down */
+export function unitsShort(milli: number): string {
+  const v = Math.max(0, Math.floor(milli / 1000));
+  const loc = lang === "de" ? "de-DE" : "en-GB";
+  const one = (x: number) => (Math.floor(x * 10) / 10).toLocaleString(loc, { maximumFractionDigits: 1 });
+  if (v < 1000) return String(v);
+  if (v < 10_000) return one(v / 1000) + "k";
+  if (v < 1_000_000) return Math.floor(v / 1000) + "k";
+  return one(v / 1_000_000) + "M";
+}

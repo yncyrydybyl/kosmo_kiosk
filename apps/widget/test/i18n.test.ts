@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MEDALS, RECIPES, BUILDINGS, VEHICLES, C } from "@kosmo/sim";
-import { DICTS, dur, setLang, t } from "../src/i18n";
+import { DICTS, dur, setLang, t, units, unitsShort } from "../src/i18n";
 
 const params = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -36,6 +36,22 @@ describe("i18n", () => {
     expect(dur(2 * 3_600_000 + 5 * 60_000)).toBe("2 Std. 05 Min.");
     expect(t("medal.happy_crowd")).toBe("Glückliche Kundschaft");
     expect(t("no.such.key")).toBe("no.such.key");
+    setLang("en");
+  });
+});
+
+describe("unitsShort", () => {
+  it("keeps small stock exact and shortens big stock, rounding down", () => {
+    setLang("en");
+    expect(unitsShort(980_400)).toBe("980");
+    expect(unitsShort(2_000_000)).toBe("2k");
+    expect(unitsShort(2_490_000)).toBe("2.4k");
+    expect(unitsShort(24_999_000)).toBe("24k");
+    expect(unitsShort(1_290_000_000)).toBe("1.2M");
+    expect(units(2_000_000)).toBe("2,000");
+    setLang("de");
+    expect(unitsShort(2_490_000)).toBe("2,4k");
+    expect(units(2_000_000)).toBe("2.000");
     setLang("en");
   });
 });

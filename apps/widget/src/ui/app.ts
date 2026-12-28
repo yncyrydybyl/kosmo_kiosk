@@ -16,7 +16,7 @@ import {
 import { AWNINGS, SIGN_COLORS, buildingIcon, crateIcon, kioskIcon, machineIcon, moonIcon, nomlingIcon, recipeIcon, resIcon, vehicleIcon } from "../art/draw";
 import { audio, sfx } from "../audio/engine";
 import { now } from "../clock";
-import { dur, getLang, onLang, setLang, t, units } from "../i18n";
+import { dur, getLang, onLang, setLang, t, units, unitsShort } from "../i18n";
 import { MapView } from "../render/map";
 import { Scene, type SceneFx } from "../render/scene";
 import type { Store, StoreFx } from "../state";
@@ -153,10 +153,10 @@ export class App {
   }
 
   private shell() {
-    return `<div class="app">
+    return `<div class="app" data-tab="${this.tab}">
       <header class="top">
-        <div class="pills">${(["fizz", "crumbs", "jam"] as const).map((r) => `<div class="pill res" data-res="${r}" title="${t("res." + r)}"><img src="${resIcon(r)}" alt=""><b>0</b><small></small></div>`).join("")}
-          <div class="pill hum" data-testid="hum" title="${t("res.hum")}"><img src="${resIcon("hum")}" alt=""><b></b></div></div>
+        <div class="pills">${(["fizz", "crumbs", "jam"] as const).map((r) => `<button class="pill res" data-res="${r}" data-act="pill:${r}" data-testid="pill-${r}" title="${t("res." + r)}"><img src="${resIcon(r)}" alt=""><b>0</b><small></small></button>`).join("")}
+          <button class="pill hum" data-act="pill:hum" data-testid="hum" title="${t("res.hum")}"><img src="${resIcon("hum")}" alt=""><b></b></button></div>
         <span class="lvl" data-testid="level"></span>
         <button class="icon-btn" data-act="settings" data-testid="settings" aria-label="${t("settings")}" title="${t("settings")}">${ICON_GEAR}</button>
         ${this.fsButton()}
@@ -168,6 +168,18 @@ export class App {
       <main class="view" id="view"></main>
       ${this.tabsHtml()}
     </div><div class="toast" id="toast" role="status"></div>`;
+  }
+
+  /** a phone header is narrow: when a full number ("2,000") would be cut, every stock pill shows
+   *  the short form ("2k") instead; the exact amount stays in the title and a tap on the pill */
+  private fitPills(shorts: [HTMLElement, string][]) {
+    const pills = this.ui.querySelector<HTMLElement>(".pills");
+    if (!pills || !pills.clientWidth) return;
+    const cut = () => pills.scrollWidth > pills.clientWidth + 1 || [...pills.children].some((c) => (c as HTMLElement).offsetParent && c.scrollWidth > c.clientWidth + 1);
+    pills.classList.remove("short");
+    if (!cut()) return;
+    for (const [b, text] of shorts) b.textContent = text;
+    pills.classList.add("short");
   }
 
   private tabsHtml() {
@@ -205,6 +217,7 @@ export class App {
     const sig = this.signature();
     if (sig !== this.sig) {
       this.sig = sig;
+      this.ui.querySelector(".app")?.setAttribute("data-tab", this.tab);
       this.ui.querySelectorAll<HTMLElement>(".tab").forEach((b) => {
         const on = b.dataset.act === "tab:" + this.tab;
         b.classList.toggle("on", on);
@@ -231,21 +244,29 @@ export class App {
     const n = now();
     // resources
     const cap = p ? caps(p, s.view!.machine.stage) : null;
+    const shorts: [HTMLElement, string][] = [];
     for (const r of ["fizz", "crumbs", "jam"] as const) {
       const el = this.ui.querySelector<HTMLElement>(`.res[data-res="${r}"]`);
       if (!el) continue;
       const v = p ? p.res[r] : 0;
-      el.querySelector("b")!.textContent = units(v);
+      const b = el.querySelector("b")!;
+      b.textContent = units(v);
+      shorts.push([b, unitsShort(v)]);
       el.querySelector("small")!.textContent = cap ? "/" + units(cap[r]) : "";
       el.classList.toggle("full", !!cap && v >= cap[r]);
+      const amount = cap ? t("res.amount", { r: t("res." + r), n: units(v), c: units(cap[r]) }) : t("res." + r);
+      el.title = amount;
+      el.setAttribute("aria-label", amount);
     }
     const hum = this.ui.querySelector<HTMLElement>(".hum");
     if (hum) {
       const pct = p ? powerPct(p) : 100;
       hum.querySelector("b")!.textContent = pct + "%";
       hum.classList.toggle("short", pct < 100);
-      hum.title = pct < 100 ? t("power.short", { p: pct }) : t("res.hum");
+      hum.title = pct < 100 ? t("power.short", { p: pct }) : t("power.ok");
+      hum.setAttribute("aria-label", hum.title);
     }
+    this.fitPills(shorts);
     const lvl = this.ui.querySelector<HTMLElement>(".lvl");
     if (lvl) lvl.textContent = p ? t("kioskLevel", { n: kioskLevel(p) }) : "";
     this.ui.querySelectorAll<HTMLElement>("[data-until]").forEach((el) => {
@@ -704,6 +725,9 @@ export class App {
         return this.go(a as Tab);
       case "ready":
         return this.onReady(Number(a), el);
+      case "pill":
+        sfx("blip");
+        return this.toast(el.title);
       case "settings":
         return this.settings();
       case "fs":
