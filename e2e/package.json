@@ -1,0 +1,19 @@
+{
+  "name": "@kosmo/e2e",
+  "private": true,
+  "type": "module",
+  "description": "Playwright e2e for Kosmo Kiosk: two local tabs (?mode=local), sizes and languages, real Element (2p, plain + E2EE)",
+  "scripts": {
+    "test": "playwright test -c playwright.config.ts --project=local --project=sizes",
+    "test:local": "playwright test -c playwright.config.ts --project=local",
+    "test:sizes": "playwright test -c playwright.config.ts --project=sizes",
+    "test:element": "playwright test -c playwright.config.ts --project=element",
+    "report": "playwright show-report playwright-report",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
