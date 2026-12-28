@@ -13,7 +13,7 @@ All specs test `apps/widget/dist` served by `lib/serve.ts` with the production C
 ```
 npm ci
 npm test                                   # local + sizes
-BPC_AGENT_ID=kosmo-e2e npm run test:element
+BPC_AGENT_ID=kosmo-e2e KOSMO_ROLES=alice,bob,dora npm run test:element   # carol of kosmo-e2e cannot log in (half-failed register)
 npm run typecheck
 ```
 
