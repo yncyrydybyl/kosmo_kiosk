@@ -1,0 +1,135 @@
+# Kosmo Kiosk: report (v0.1, cabinet step)
+
+Date: 2026-12-28. Game repo HEAD when this report was written: `a26641143c5a4a279186a19d1582d1e1171f9d7e`
+(the `bundle.rev` pinned in both cabinet manifests).
+
+## 1. What the game is
+
+Kosmo Kiosk (DE: Kosmo-Kiosk) is an original, ongoing room game for 1 to 8 players (families, friend groups,
+kids 10+), in English and German ("du"). Everyone runs a tiny all-night corner shop on a pocket planet.
+Every few hours a swarm of hungry, fluffy **Nomlings** drifts towards one kiosk. Full shelves and ready
+scooters serve them, and some become regulars. Nobody fights: defence means having stock. The room is one co-op,
+**The Late Shift** (DE: Die Spätschicht). Together it builds the Galaxy's Biggest Vending Machine before the
+**Grand Glutton** arrives on day 21. The co-op verbs are rush help (send scooters to a friend's kiosk),
+gifts, and Big Orders to far moons. Players come back for 2 to 5 minutes at a time over days.
+
+- Art: PixiJS v8 + canvas, drawn in code. Sound: WebAudio, rendered in code. Fonts: bundled with `@fontsource`.
+  The game talks to nothing but the Matrix widget API.
+- State: room events `io.kosmo_kiosk.{season,act,kiosk,news,hello,digest}` plus the state event
+  `io.kosmo_kiosk.kiosk` (one checkpoint per player). Every client folds the same events into the same state
+  with a deterministic integer sim (`packages/sim`).
+- Marcade host actions: 11 medals (`io.marcade.medal`) and progress (`io.marcade.progress`, stars 0..3 =
+  today's Shift Card, level = kiosk level), both with `.catch`.
+- Design contract: `docs/GAME.md`. Capabilities: `apps/widget/CAPABILITIES.md`.
+
+## 2. Cabinet integration (left uncommitted in the cabinet repos)
+
+`/home/t/projects/marcade/marcade-cabinet` (all new or changed, none committed):
+
+- `games/kosmo_kiosk/game.json`: id/namespace `kosmo_kiosk`, `widgetUrl` `https://kosmo-kiosk.widgets.datanauten.de/`
+  (placeholder host), colours `#ff5fa2` on `#2b2f63`, 1 to 8 players, the 17 capabilities of GAME.md §6.2,
+  `rooms.encrypted: true`, the two notification rules of GAME.md §6.3, `bundle.rev` = the HEAD above,
+  `bundle.workspace` `@kosmo/widget`, `bundle.dist` `apps/widget/dist`.
+  **`bundle.git` is a TODO value**: `https://github.com/yncyrydybyl/kosmo_kiosk.git` does not exist yet.
+- `games/kosmo_kiosk/icon.svg` (hand-drawn, original: a pink Nomling with glowing mint antennae peeking
+  over a neon kiosk counter, on night blue) and `icon.png` (512 px, rendered from the SVG).
+- `provisioner/test/rooms.test.ts`: the registry test now expects `kosmo_kiosk` and its state type.
+- `docs/specs/game-manifest.md` (a Kosmo Kiosk column in "The cabinet games") and `docs/build-apks.md`
+  (matrix list: nine APKs).
+
+`/home/t/projects/marcade/marcade-cabinet-android` (branch `feature/marcade-cabinet-games`, none committed):
+
+- `marcade/games/kosmo_kiosk/game.json` (byte-identical copy), `icon.svg`,
+  `res/drawable/ic_marcade_game_foreground.xml` (the same SVG paths in the 66dp safe zone),
+  `res/values/marcade_game_colors.xml` (`#2B2F63`), and the four launcher XMLs copied from `sorting_socks`.
+- `marcade/apps/marcade/app.json`: `kosmo_kiosk` added to `games` (also in the git-ignored `marcade/apps/localtest/app.json`).
+- `.github/workflows/marcade-apk.yml`: a single-game matrix entry, `kosmo_kiosk` in the `marcade` entry's games,
+  and `GAME_DEPLOY_KEY_KOSMO_KIOSK` in the "Build the games' web files" step.
+
+Other agents were adding other games (flump_valley, honk_hilde, bandit_broth, pollys_secret_word) to the same
+files at the same time. Kosmo Kiosk was added with small, targeted edits next to their changes.
+
+## 3. What was tested and how
+
+| What | How | Result |
+|---|---|---|
+| Unit tests | `npm test` (root, all workspaces) | 48/48 green (6 files) |
+| Types | `npm run typecheck` | green |
+| Widget build | `npm run build -w @kosmo/widget` | green. `dist/` has `index.html`, relative assets and bundled woff/woff2 fonts. The CSP meta has `default-src 'none'` and `script-src 'self'`. The only absolute URLs in `dist/` are inert strings (pixijs.com, matrix.to, github.com, w3.org), and nothing loads from them |
+| Manifest | `jsonschema` (Draft 2020-12) against `docs/specs/game-manifest.schema.json` | valid |
+| Provisioner | `cd marcade-cabinet/provisioner && npm test` | 54/54 green (namespace check, state types) |
+| Marcade app APK | `./gradlew :app:assembleFdroidDebug -Pmarcade.app=marcade -Pmarcade.widgetDist.sorting_socks=… -Pmarcade.widgetDist.antastic=… -Pmarcade.widgetDist.kosmo_kiosk=apps/widget/dist` (and again with `-Pmarcade.buildNumber=5000`, because the installed app had a higher versionCode) | BUILD SUCCESSFUL. No "no widget bundle" warning for the three bundled games. The other games in `app.json` (no dist passed) warn as expected. The APK has `assets/marcade_widget/kosmo_kiosk/` (19 entries) and `res/drawable/ic_marcade_game_kosmo_kiosk.xml` |
+| Lint | `./gradlew :app:lintVitalFdroidRelease` with the same flags | BUILD SUCCESSFUL |
+| On the emulator | `element_test` (emulator-5554, already running). `adb install -r`, launched `store.marcade.app` | Installed. Kosmo Kiosk is on the Arcade shelf with its icon (`e2e/results/apk-01-shelf.png`, `apk-02-shelf-kosmo.png`), and the game home shows name and tagline (`apk-03-game-home.png`). **Play failed** with a server error, see 4.1 (`apk-04-play-error-503.png`). No round was played in the APK |
+| Playwright `local` + `sizes` | `cd e2e && npm test` (2.5 min) | sizes green. `local` is flaky, see 4.2: run 1 had 10 passed, 1 failed (reload), 3 did not run. Runs 2 and 3 failed at the first test |
+
+Screenshots: `e2e/results/apk-*.png` (git-ignored, like the rest of `e2e/results/`).
+
+## 4. Open issues
+
+### 4.1 [blocker for the device test, server-side] matrix.marcade.app cannot introspect access tokens
+
+- Evidence: in the app, Play shows `M_UNKNOWN … Unable to introspect the access token … status_code: 503`.
+  logcat repeats the 503 on every request. An unauthenticated probe
+  `GET https://matrix.marcade.app/_matrix/client/v3/account/whoami` with a dummy bearer token also returns
+  `{"errcode":"M_UNKNOWN","error":"Unable to introspect the access token"}` (it should be a 401), while
+  `/_matrix/client/versions` returns 200. So Synapse cannot reach MAS. This affects every game and account
+  on that server, not just Kosmo Kiosk. It was still failing ~5 minutes later.
+- Consequence: the "open the game and play one round in the APK" step, medals and challenge cards in the app,
+  and a second account in a group are **not tested**.
+- Owner: check MAS / the Synapse↔MAS link of the marcade deployment. Then repeat 3 ("On the emulator") with the
+  APK that is already installed (versionCode 202659014): Arcade → Kosmo Kiosk → Play → "Open the shop" →
+  found the shift → open your kiosk → build. Then check logcat `MatrixWidget` for `bundled widget … marcade_widget/kosmo_kiosk`
+  and an empty `blocked` list.
+
+### 4.2 [major] `e2e/tests/local.spec.ts` is flaky: the splash click races the view
+
+- Evidence (`e2e/test-results/local-found-a-season-two-players-open-their-kiosks-local/error-context.md`):
+  `locator('#splash button')` ("Open the shop") is found, then `<main id="view">` "intercepts pointer events",
+  then "element is not visible" / "element was detached from the DOM" until the 15 s timeout. The suite is serial
+  with `retries: 0`, so one miss skips the dependent tests. The machine was under heavy load (load average 17 to 34
+  from parallel Gradle builds).
+- Fix idea: in the helper that opens a tab, wait for the splash to be stable (or for `#splash` to leave
+  once the click lands), and accept that it is already gone. Or let the splash ignore pointer events after
+  it starts to fade out.
+
+### 4.3 [stale] "The Playwright e2e suite required by GAME.md does not exist"
+
+This issue was handed to this step, but it is **no longer true**. `e2e/` is a tracked, standalone npm project
+(commits `deef64c`, `210acf9`, `c7338ce`, `ec99fd4`, `a266411`). It has `package.json`, `playwright.config.ts`,
+`tests/local.spec.ts`, `tests/sizes.spec.ts`, `tests/element.spec.ts` (real Element, 2 players, plain + E2EE,
+late join, reload) and a README. What remains open is 4.2, plus the fact that `element.spec.ts` was not run in
+this step (4.4).
+
+### 4.4 Smaller points
+
+- `bundle.git` points at a repo that does not exist yet (TODO). CI cannot build the game until it exists.
+- `widgetUrl` host `kosmo-kiosk.widgets.datanauten.de` is a placeholder. It is the trust anchor and must never change once released.
+- The optional `io.element.widgets.layout` capability (Element only) is not in the manifest, like in the other games.
+  The Android host grants what the widget requests for a trusted origin.
+
+## 5. Not tested
+
+- A round in the APK, medals (`NEW MEDAL!`, Me tab), progress, the challenge chat card, a group with a second
+  account, and cabinet notifications. All of these are blocked by 4.1.
+- `e2e/tests/element.spec.ts` (real Element, plain + E2EE, late join, reload): not run in this step (needs the
+  bpc-agent test accounts, and the run is long).
+- The single-game APK (`-Pmarcade.game=kosmo_kiosk`) and its provisioning of `@kosmo_kiosk_*` accounts (needs
+  a provisioner redeploy).
+- `tools/build-widget-bundle.sh kosmo_kiosk` (from `bundle.git`): the repo does not exist yet. The Gradle build
+  used the local `apps/widget/dist` instead.
+- iOS / Element Desktop.
+
+## 6. Steps that need the owner (never done by this step)
+
+1. Fix MAS introspection on matrix.marcade.app (4.1), then re-run the device test.
+2. Create the GitHub repo `yncyrydybyl/kosmo_kiosk` (the owner said "public repo") and push this repo.
+   Keep `bundle.git` and update `bundle.rev` in **both** manifests if HEAD moved.
+3. If the repo stays public, no deploy key is needed, and the `GAME_DEPLOY_KEY_KOSMO_KIOSK` line can stay
+   empty or be removed. If it is private: add a read-only deploy key and the secret `GAME_DEPLOY_KEY_KOSMO_KIOSK`
+   in `marcade-cabinet-android`.
+4. Review and commit the uncommitted cabinet changes (section 2) in both repos. Push the Android branch,
+   run CI, and tag a release when ready.
+5. Redeploy the provisioner with `games/kosmo_kiosk` (needed for join pages, the game space and the single-game APK).
+6. Hosting / DNS for `https://kosmo-kiosk.widgets.datanauten.de/` (`deploy/` has an nginx template and a
+   Dockerfile that set `frame-ancestors`), and a marcade-store catalog entry if it should be on the web store.
