@@ -53,10 +53,12 @@ if (!REMOTE && wants("element"))
 const headless = !process.env.HEADED;
 // two tabs share one window: without these the background tab is throttled
 const NO_THROTTLE = ["--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
-/** a public Element origin framing https://localhost with a self-signed cert */
+/** a public Element origin framing https://localhost with a self-signed cert (test browser only) */
 export const ELEMENT_CHROMIUM_ARGS = [
+  "--disable-web-security",
+  "--allow-running-insecure-content",
   "--ignore-certificate-errors",
-  "--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks",
+  "--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks,IsolateOrigins,site-per-process",
   "--autoplay-policy=no-user-gesture-required",
 ];
 

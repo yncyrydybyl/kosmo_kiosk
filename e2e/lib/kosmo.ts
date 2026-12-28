@@ -45,15 +45,26 @@ export function watch(page: Page, w: Watch = { errors: [], csp: [] }): Watch {
   return w;
 }
 
-/** init script for the widget page: CSP violations into window.__csp (also inside iframes) */
+/**
+ * Init script for every frame: CSP violations into window.__csp, uncaught errors and unhandled
+ * rejections into window.__errs. Read them from the widget frame (inside Element the page's own
+ * events belong to Element, not to the game).
+ */
 export const CSP_PROBE = () => {
-  const w = window as unknown as { __csp?: string[] };
+  const w = window as unknown as { __csp?: string[]; __errs?: string[] };
   w.__csp = [];
+  w.__errs = [];
   document.addEventListener("securitypolicyviolation", (e) => w.__csp!.push(`${e.violatedDirective} ${e.blockedURI}`));
+  window.addEventListener("error", (e) => w.__errs!.push(`error: ${e.message}`));
+  window.addEventListener("unhandledrejection", (e) => w.__errs!.push(`unhandledrejection: ${String((e as PromiseRejectionEvent).reason)}`));
 };
 
 export async function cspOf(t: Target): Promise<string[]> {
   return t.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => []);
+}
+
+export async function errorsOf(t: Target): Promise<string[]> {
+  return t.evaluate(() => (window as unknown as { __errs?: string[] }).__errs ?? []).catch(() => []);
 }
 
 export function expectClean(w: Watch) {
