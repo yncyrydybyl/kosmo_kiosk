@@ -8,8 +8,8 @@
  * resource counters are updated every second in place.
  */
 import {
-  BUILDINGS, C, CAP, HUM_GIVE, JINGLE_LEVEL, PROD, RECIPES, UNLOCK, VEH_COST, VEH_TIME, VEH_UNLOCK, VEHICLES, buildCost, buildTime,
-  caps, claimCost, fleetMax, homePos, kioskLevel, researchCost, researchTime, seasonEnd, shiftStars, speedPct, stageCost, travelMs,
+  BUILDINGS, C, CAP, HUM_GIVE, JINGLE_LEVEL, PROD, RECIPES, UNLOCK, VEH_COST, VEH_TIME, VEH_UNLOCK, VEHICLES, buildCostFor, buildTimeFor,
+  caps, catchUpPct, levelsBehind, queueMax, claimCost, fleetMax, homePos, kioskLevel, researchCost, researchTime, seasonEnd, shiftStars, speedPct, stageCost, travelMs,
   utcDay, DEPOT, ORDER_LEVEL, CLAIM_LEVEL,
   type BotCmd, type BuildingId, type Player, type RecipeId, type Res, type Room, type VehId,
 } from "@kosmo/sim";
@@ -205,7 +205,7 @@ export class App {
     const step = (v: number) => Math.floor(v / 5000);
     return JSON.stringify([
       this.tab, getLang(), s.season?.id, r?.ended, n >= (s.season ? seasonEnd(s.season) : Infinity), s.pending.length, s.loaded, this.selMoon, this.join.sent,
-      p && [p.bld, p.rcp, p.veh, p.builds.map((j) => j.end), p.research?.end, p.make && [p.make.veh, p.make.n, p.make.done], p.trips.map((x) => x.id + x.landed), p.moons.length, p.look, p.name, p.shift, step(p.res.fizz), step(p.res.crumbs), Math.floor(p.res.jam / 1000)],
+      p && [p.bld, p.rcp, p.veh, p.builds.map((j) => j.end), p.research?.end, p.make && [p.make.veh, p.make.n, p.make.done], p.trips.map((x) => x.id + x.landed), p.moons.length, p.look, p.name, p.shift, step(p.res.fizz), step(p.res.crumbs), Math.floor(p.res.jam / 1000), r ? levelsBehind(r.season, p, n) : 0],
       r && [Object.keys(r.players).length, r.swarms.map((x) => [x.k, !!x.result, n >= x.at]), visibleSwarms(r, n).map((x) => x.k), Object.values(r.orders).map((o) => [o.id, Object.keys(o.joins).length, !!o.shares, n >= o.depart]), r.machine.stage, Math.floor(r.machine.progress / 50), r.moonOwner,
         s.me && giftsComing(r, s.me, n).map((x) => x.id), s.me && giftsToMe(r, s.me).map((x) => x.id), p?.swLog[p.swLog.length - 1]?.k],
       // the "Asking the room..." wait on the found button ends by time when nobody answers the hello
@@ -295,8 +295,8 @@ export class App {
       name: look.name,
       sign: look.sign,
       awning: look.awning,
-      fizz: p && cap ? p.res.fizz / cap.fizz : 0.3,
-      crumbs: p && cap ? p.res.crumbs / cap.crumbs : 0.3,
+      fizz: p && cap ? Math.min(1, p.res.fizz / cap.fizz) : 0.3,
+      crumbs: p && cap ? Math.min(1, p.res.crumbs / cap.crumbs) : 0.3,
       power: p ? powerPct(p) : 100,
       wheelLevel: p?.bld.wheel ?? 0,
       home: p ? { zip: vehHome(p, "zip"), truck: vehHome(p, "truck"), barge: vehHome(p, "barge"), drone: vehHome(p, "drone") } : { zip: 2, truck: 0, barge: 0, drone: 0 },
@@ -462,6 +462,19 @@ export class App {
     return t("reason." + why);
   }
 
+  /** catch-up crew and backroom (GAME.md §5): tell a quiet player why things are cheaper or fuller */
+  private catchUpHtml(p: Player, r: Room, n: number): string {
+    const behind = levelsBehind(r.season, p, n);
+    const cap = caps(p, r.machine.stage);
+    const back = p.res.fizz > cap.fizz || p.res.crumbs > cap.crumbs || p.res.jam > cap.jam;
+    const lines: string[] = [];
+    if (behind > 0)
+      lines.push(t("catchUp.crew", { slots: Math.min(behind, C.CATCHUP_SLOTS), pct: catchUpPct(r.season, p, n) }));
+    if (back) lines.push(t("catchUp.backroom"));
+    if (!lines.length) return "";
+    return `<div class="card catchup" data-testid="catch-up"><img src="${kioskIcon(p.look.sign, p.look.awning)}" alt=""><span>${lines.join(" ")}</span></div>`;
+  }
+
   private kioskHtml(p: Player) {
     const s = this.store;
     const r = s.view!;
@@ -484,10 +497,10 @@ export class App {
         ? `<button class="btn small" disabled>${t("lockedAt", { n: UNLOCK[b] })}</button>`
         : max
           ? `<button class="btn small" disabled>${t("maxLevel")}</button>`
-          : `<button class="btn small ${why ? "" : "mint"}" data-act="build:${b}" data-testid="build-${b}"${why ? " disabled" : ""} title="${esc(this.reasonLabel(why, ""))}">${p.bld[b] + queued ? t("upgrade") : t("build")}<small>${dur(buildTime(b, L))}</small></button>`;
+          : `<button class="btn small ${why ? "" : "mint"}" data-act="build:${b}" data-testid="build-${b}"${why ? " disabled" : ""} title="${esc(this.reasonLabel(why, ""))}">${p.bld[b] + queued ? t("upgrade") : t("build")}<small>${dur(buildTimeFor(r.season, p, b, L, n))}</small></button>`;
       return `<li class="row${locked ? " locked" : ""}"><img src="${buildingIcon(b)}" alt="">
         <div class="grow"><b>${t("bld." + b)}</b> <span class="lv">${t("lv", { n: p.bld[b] })}</span>
-          <small>${t("bldDesc." + b)} ${effect}</small>${!locked && !max ? `<div class="costs">${this.costChips(buildCost(b, L), p)}</div>` : ""}</div>${btn}</li>`;
+          <small>${t("bldDesc." + b)} ${effect}</small>${!locked && !max ? `<div class="costs">${this.costChips(buildCostFor(r.season, p, b, L, n), p)}</div>` : ""}</div>${btn}</li>`;
     }).join("");
     const pct = powerPct(p);
     return `<div class="card head">
@@ -495,7 +508,8 @@ export class App {
         <div class="stars" title="${t("shift.title")}">${"★".repeat(stars)}${"☆".repeat(3 - stars)}</div>
       </div>
       ${pct < 100 ? `<div class="card warn"><img src="${resIcon("hum")}" alt=""><span>${t("power.short", { p: pct })} ${t("power.tip")}</span></div>` : ""}
-      <div class="card"><h3>${t("queue")}</h3><ul class="queue">${queue}</ul>
+      ${this.catchUpHtml(p, r, n)}
+      <div class="card"><h3>${t("queue")} <small class="muted">${p.builds.length}/${queueMax(r.season, p, n)}</small></h3><ul class="queue">${queue}</ul>
         ${p.builds.length ? `<button class="btn tiny" data-act="cancel:build" data-testid="cancel-build" title="${t("cancelHint")}">${t("cancelBuild")}</button>` : ""}</div>
       <div class="card"><ul class="list">${rows}</ul></div>
       ${this.shiftHtml(p)}`;

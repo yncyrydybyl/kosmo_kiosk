@@ -68,12 +68,12 @@ describe("balance targets", () => {
       }
   });
 
-  it("a once-a-day player stays within reach of a four-times-a-day player on day 7 (soft: measured, see docs)", () => {
+  it("a once-a-day player stays within reach of a four-times-a-day player on day 7 (catch-up, see catchup.test.ts)", () => {
     for (const s of SEEDS.slice(0, 3)) {
       const r = simulateSeason({ players: 2, rhythm: [1, 4], seed: s, days: 8 });
       const [once, often] = Object.values(r.levelDay7) as [number, number];
-      expect(often - once).toBeLessThanOrEqual(7);
-      expect(once).toBeGreaterThanOrEqual(10);
+      expect(often - once).toBeLessThanOrEqual(3);
+      expect(once).toBeGreaterThanOrEqual(17);
     }
   });
 

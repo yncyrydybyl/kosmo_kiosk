@@ -25,4 +25,4 @@ npm run typecheck
 - Test contract with the widget: `window.kosmo = { store, app, room }` and the `data-testid`s in
   `apps/widget/src/ui/app.ts`. The grind to kiosk level 4 is played by the sim's balance bots
   (`botCmds`) through `store.command`.
-- Ports: 4476 (http, local + sizes), 8476 (https, Element).
+- Ports: 4476 (http, local + sizes), 8476 (https, Element). Override with `KOSMO_E2E_PORT` and `KOSMO_E2E_HTTPS_PORT` when they are taken.

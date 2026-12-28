@@ -192,8 +192,11 @@ export async function marcadeCalls(t: Target): Promise<{ action: string; data: {
 
 export async function openShop(t: Target) {
   // ?autostart=1 skips the splash; without it the "Open the shop" button is the gesture for audio
-  const btn = t.locator("#splash button");
-  if (await btn.isVisible({ timeout: 1000 }).catch(() => false)) await btn.click();
+  // A splash that is fading out (`.gone`, pointer-events: none) still counts as visible for Playwright,
+  // and with the fake clock its removal timer only runs when the test moves time. Click only a live
+  // button, and accept that autostart may win the race between the check and the click.
+  const btn = t.locator("#splash:not(.gone) button:not([hidden])");
+  if (await btn.isVisible().catch(() => false)) await btn.click({ timeout: 5_000 }).catch(() => undefined);
   await expect(t.getByTestId("tab-kiosk")).toBeVisible({ timeout: 20_000 });
 }
 

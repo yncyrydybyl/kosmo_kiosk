@@ -84,23 +84,28 @@ export function simulateSeason(o: LabOptions): LabResult {
       for (const m of names) levelDay7[m] = r.players[m] ? kioskLevel(r.players[m]!) : 1;
       day7Done = true;
     }
-    const room = f.runTo(v.t);
-    collect(room);
-    const me = names[v.who]!;
-    const style = Array.isArray(o.style) ? o.style[v.who % o.style.length]! : o.style ?? DEFAULT_STYLE;
-    const cmds = botCmds(room, me, v.t, style);
-    if (!cmds.length) continue;
-    counter++;
-    const ev: ActEv = {
-      id: "$a" + String(counter).padStart(6, "0"),
-      sender: me,
-      ts: v.t,
-      season: 1,
-      cmds: cmds.map((c, i) => ({ ...c, cid: "lab" + v.who + ":" + counter + ":" + i }) as Cmd),
-    };
-    if (o.keepActs) acts.push(ev);
-    f.push(ev);
-    f.runTo(v.t);
+    // a visit is up to three acts: a player taps on while an act is full (8 commands, §3.11)
+    for (let k = 0; k < 3; k++) {
+      const at = v.t + k * 2 * C.SEC;
+      const room = f.runTo(at);
+      collect(room);
+      const me = names[v.who]!;
+      const style = Array.isArray(o.style) ? o.style[v.who % o.style.length]! : o.style ?? DEFAULT_STYLE;
+      const cmds = botCmds(room, me, at, style);
+      if (!cmds.length) break;
+      counter++;
+      const ev: ActEv = {
+        id: "$a" + String(counter).padStart(6, "0"),
+        sender: me,
+        ts: at,
+        season: 1,
+        cmds: cmds.map((c, i) => ({ ...c, cid: "lab" + v.who + ":" + counter + ":" + i }) as Cmd),
+      };
+      if (o.keepActs) acts.push(ev);
+      f.push(ev);
+      f.runTo(at);
+      if (cmds.length < C.MAX_CMDS) break;
+    }
   }
   const end = season.start + days * C.DAY;
   const room = f.runTo(end);

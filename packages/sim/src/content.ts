@@ -88,6 +88,15 @@ export const C = {
   BUILD_TIME_CAP: 8 * H,
   /** builds waiting or running at once (they start one after another per build slot) */
   BUILD_QUEUE: 6,
+  /** catch-up (§5): one more queue slot per kiosk level behind PACE, up to this many */
+  CATCHUP_SLOTS: 4,
+  /** catch-up (§5): builds cost this many percent less per kiosk level behind, up to CATCHUP_MAX_PCT */
+  CATCHUP_PCT: 10,
+  CATCHUP_MAX_PCT: 30,
+  /** backroom (§5): after this long without an act, production that no longer fits the shelves goes on... */
+  BACKROOM_AFTER: 21 * H,
+  /** ...up to this much more than the shelves hold (percent of the cap) */
+  BACKROOM_PCT: 100,
   /** fleet limits: zips ZIP_BASE + ZIP_PER_GARAGE per garage level, drones 1 per 3 garage levels + 1, others 2 + garage level */
   ZIP_BASE: 3,
   ZIP_PER_GARAGE_PCT: 70,
@@ -99,6 +108,12 @@ export const VEH_UNLOCK: Record<VehId, number> = { zip: 1, truck: 3, barge: 4, d
 export const CLAIM_LEVEL = 3;
 export const ORDER_LEVEL = 4;
 export const JINGLE_LEVEL = 5;
+
+/**
+ * Catch-up pace (§5): kiosk level at the start of season day d (index) of a twice-a-day player in the
+ * balance lab, less one. Kiosks below it get catch-up slots and a build discount.
+ */
+export const PACE: readonly number[] = [1, 6, 10, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 25, 26, 27, 28, 28, 28, 29, 30, 30];
 
 export const START_BUILDINGS: Record<BuildingId, number> = { well: 0, quarry: 0, press: 0, wheel: 0, shelves: 1, garage: 1, kitchen: 0 };
 

@@ -65,6 +65,52 @@ files at the same time. Kosmo Kiosk was added with small, targeted edits next to
 
 Screenshots: `e2e/results/apk-*.png` (git-ignored, like the rest of `e2e/results/`).
 
+## 3a. Follow-up step (2026-12-28): fixes, hosting, re-test
+
+### Fixed
+
+- **4.2 e2e `local` flaky (splash race)**: root cause found. With `?autostart=1` the splash gets `.gone`
+  (opacity 0, `pointer-events: none`), but Playwright still calls an opacity-0 element visible, and under the
+  fake clock the 400 ms removal timer only runs when the test moves time. So `openShop()` sometimes clicked a
+  dead button until the 15 s timeout. `e2e/lib/kosmo.ts` now clicks only `#splash:not(.gone) button:not([hidden])`
+  and accepts that autostart wins the race. Two full runs green (below).
+- **e2e ports**: `KOSMO_E2E_PORT` / `KOSMO_E2E_HTTPS_PORT` override the fixed 4476 / 8476 (several checkouts or
+  agents on one machine).
+- **Soft balance target (GAME.md §10.3, was 4.x "5 to 6 levels behind")**: a once-a-day player is now 1 to 3
+  kiosk levels behind a four-times-a-day player on day 7, mean 2.2 over 24 seeds (was 5 to 6). Two own-state
+  rules (GAME.md §5), deterministic for every fold including checkpoint restarts:
+  - *Catch-up crew* (Aushilfe): below `PACE[day]` (the level of a twice-a-day kiosk), +1 queue slot and 10 %
+    off build cost and time per level behind (max +4 slots, 30 %). Also helps late joiners.
+  - *Backroom* (Hinterzimmer): from 21 h after the last act, production that no longer fits the Shelves stacks up
+    to one more shelf-load (stock up to 2x cap).
+  - UI: a mint card on the Kiosk tab explains both (EN + DE), the queue header shows `used/max`, costs and times
+    on the build buttons include the discount. Checkpoint validation allows `6 + 4` queued builds.
+  - Balance lab: a visit may send up to three acts when an act is full (8 commands); bots use catch-up slots.
+    Full grid in `reports/2026-12-28/report.md`, results in GAME.md §10.5. The other §10.3 targets still hold.
+  - Tests: `packages/sim/test/catchup.test.ts` (pace, slots, discount, late joiner, backroom cap and closed form
+    across the backroom start, and the sim target: max gap 3, mean <= 2.5 over 12 seeds); the old soft test in
+    `balance.test.ts` is tightened from "<= 7" to "<= 3".
+- **Hosting (was 6.6)**: `deploy/` ported from Bunkerfunk: `Dockerfile`, `nginx/default.conf.template`,
+  `helm/kosmo-kiosk/` (BuildConfig, ImageStream, Deployment with ImageChange trigger, Service, cert-manager Route,
+  host `kosmo-kiosk.widgets.datanauten.de`, namespace `marcade`), `deploy.sh` (workspace `@kosmo/widget`),
+  `README.md`, `.gitignore`. Env prefix `KOSMO_`. The existing kosmo `deploy/` was aligned with it (same comments,
+  frame-ancestors now also list `https://chat.blackpony.club` like Bunkerfunk).
+- **CSP stricter**: `'wasm-unsafe-eval'` removed from the nginx CSP and the meta CSP (`vite.config.ts`): the game
+  ships no WebAssembly (no `.wasm`, no `WebAssembly` in `dist/`). The e2e runs use this CSP and saw no violations.
+
+### Tested in this step
+
+| What | How | Result |
+|---|---|---|
+| Types | `npm run typecheck` | green |
+| Unit tests | `npm test` | 111/111 green (sim 63 in 5 files, widget 48 in 6 files) |
+| Widget build | `npm run build -w @kosmo/widget` | green, meta CSP `script-src 'self'` |
+| e2e typecheck | `cd e2e && npm run typecheck` | green |
+| e2e local + sizes | `KOSMO_E2E_PORT=<random> npx playwright test --project=local --project=sizes` | 14/14 passed (2.0 min); a second `local` run on another port: 10/10 passed (57 s) |
+| e2e element | `tests/element.spec.ts` | skipped (documented `test.skip` without `BPC_AGENT_ID`; no Element accounts in this step) |
+| Helm | `helm template kosmo-kiosk deploy/helm/kosmo-kiosk` (offline) | renders Service, Deployment, BuildConfig, ImageStream, Route |
+| Image | `podman build` of `{Dockerfile, nginx/, dist/}`, run on a random local port | `/` 200 with the CSP and `no-cache`, `/healthz` 200 `ok`, hashed asset 200 with `Content-Encoding: br`, missing asset 404. Container and image removed |
+
 ## 4. Open issues
 
 ### 4.1 [blocker for the device test, server-side] matrix.marcade.app cannot introspect access tokens
@@ -82,7 +128,7 @@ Screenshots: `e2e/results/apk-*.png` (git-ignored, like the rest of `e2e/results
   found the shift → open your kiosk → build. Then check logcat `MatrixWidget` for `bundled widget … marcade_widget/kosmo_kiosk`
   and an empty `blocked` list.
 
-### 4.2 [major] `e2e/tests/local.spec.ts` is flaky: the splash click races the view
+### 4.2 [fixed, see 3a] `e2e/tests/local.spec.ts` is flaky: the splash click races the view
 
 - Evidence (`e2e/test-results/local-found-a-season-two-players-open-their-kiosks-local/error-context.md`):
   `locator('#splash button')` ("Open the shop") is found, then `<main id="view">` "intercepts pointer events",
@@ -108,6 +154,16 @@ this step (4.4).
 - The optional `io.element.widgets.layout` capability (Element only) is not in the manifest, like in the other games.
   The Android host grants what the widget requests for a trusted origin.
 
+### 4.5 Still open after the follow-up step
+
+- 4.1 (MAS introspection on matrix.marcade.app) is server-side and unchanged; the device test is still blocked.
+- `element.spec.ts` (real Element, plain + E2EE) not run again: it needs the bpc-agent accounts.
+- The catch-up card is checked by unit tests and the sim, not by a Playwright screenshot (the sizes spec plays day 0,
+  where nobody is behind the pace).
+- A solo once-a-day room still does not finish the Vending Machine; once-a-day players rarely serve a swarm alone.
+- The catch-up rules change the fold: rooms with clients on the old build would disagree. Ship the new build to all
+  hosts together (cabinet `bundle.rev`, web host) before the first season is played.
+
 ## 5. Not tested
 
 - A round in the APK, medals (`NEW MEDAL!`, Me tab), progress, the challenge chat card, a group with a second
@@ -131,5 +187,8 @@ this step (4.4).
 4. Review and commit the uncommitted cabinet changes (section 2) in both repos. Push the Android branch,
    run CI, and tag a release when ready.
 5. Redeploy the provisioner with `games/kosmo_kiosk` (needed for join pages, the game space and the single-game APK).
-6. Hosting / DNS for `https://kosmo-kiosk.widgets.datanauten.de/` (`deploy/` has an nginx template and a
-   Dockerfile that set `frame-ancestors`), and a marcade-store catalog entry if it should be on the web store.
+6. Deploy `https://kosmo-kiosk.widgets.datanauten.de/`: `oc login --web https://api.astra.dtn10.de:6443`, then
+   `deploy/deploy.sh` (helm + on-cluster build + verify; see `deploy/README.md`). Not run by any step so far.
+   A marcade-store catalog entry if it should be on the web store.
+7. The cabinet manifests pin `bundle.rev` to an older HEAD: update it in **both** manifests after this commit
+   (the catch-up rules change the sim, so all clients of a room must run the same build).

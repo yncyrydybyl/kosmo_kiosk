@@ -1,13 +1,16 @@
 # Kosmo Kiosk Matrix widget - static nginx image.
 #
-# Build context: deploy/{Dockerfile, nginx/} plus dist/ (apps/widget/dist, built on the operator
-# machine; nothing is compiled in-container). Same house pattern as the other Marcade widgets.
+# Built on-cluster (OpenShift BuildConfig, Docker strategy, binary source) from
+# a staged context produced by deploy/deploy.sh:
+#   build-context/{Dockerfile, nginx/, dist/}
+# dist/ is apps/widget/dist built on the operator machine; nothing is compiled
+# in-container. Same house pattern as the marcade widgets.
 
 FROM docker.io/library/alpine:3.20 AS compress
 RUN apk add --no-cache brotli gzip
 COPY dist /src
-# gzip siblings next to the originals (nginx gzip_static); brotli in a parallel tree so filenames
-# keep their extension and MIME types stay right.
+# gzip siblings next to the originals (nginx gzip_static); brotli in a parallel
+# tree so filenames keep their extension and MIME types stay right.
 RUN set -eux; \
     mkdir -p /out/identity /out/br; \
     cp -a /src/. /out/identity/; \
@@ -20,11 +23,11 @@ RUN set -eux; \
         done
 
 FROM docker.io/nginxinc/nginx-unprivileged:1-alpine
-# envsubst runs over /etc/nginx/templates/*.template at start; only KOSMO_* is replaced.
-# Element Web and the Marcade Player frame the widget from many origins, Element Desktop from
-# vector://vector, hence the trailing *.
+# The official image runs envsubst over /etc/nginx/templates/*.template at
+# start (only variables present in the environment are replaced, nginx's own
+# $variables stay intact). Defaults below match deploy/helm/kosmo-kiosk/values.yaml.
 ENV KOSMO_CONNECT_SRC="'self'" \
-    KOSMO_FRAME_ANCESTORS="'self' https://app.element.io *" \
+    KOSMO_FRAME_ANCESTORS="'self' https://chat.blackpony.club https://app.element.io *" \
     NGINX_ENVSUBST_FILTER="^KOSMO_"
 USER root
 RUN rm -f /etc/nginx/conf.d/default.conf && chown -R 101:0 /etc/nginx/conf.d && chmod -R g+rwX /etc/nginx/conf.d

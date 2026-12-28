@@ -11,7 +11,8 @@
 # - connect-src: the game needs no network; it talks to the Matrix client via
 #   postMessage (not governed by CSP). Injected from $KOSMO_CONNECT_SRC.
 # - script-src 'self' only: PixiJS v8 is imported with 'pixi.js/unsafe-eval'
-#   (no new Function at runtime).
+#   (no new Function at runtime). No 'wasm-unsafe-eval': the game ships no
+#   WebAssembly (no .wasm in dist/, no WebAssembly.* calls).
 # - img-src data: blob: - the art is drawn into canvases at runtime and
 #   used as textures / data: URLs.
 # - media-src blob: - WebAudio.
@@ -33,7 +34,7 @@ server {
     server_tokens     off;
     gzip_static       on;
 
-    set $kosmo_csp "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${KOSMO_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; frame-ancestors ${KOSMO_FRAME_ANCESTORS}";
+    set $kosmo_csp "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${KOSMO_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; frame-ancestors ${KOSMO_FRAME_ANCESTORS}";
 
     add_header Content-Security-Policy  $kosmo_csp        always;
     add_header Referrer-Policy          "no-referrer"   always;

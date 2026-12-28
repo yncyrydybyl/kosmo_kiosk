@@ -9,6 +9,7 @@
  *
  * Env:
  *   KOSMO_URL   test a served widget (e.g. a preview) instead of the local servers below
+ *   KOSMO_E2E_PORT / KOSMO_E2E_HTTPS_PORT   ports of the local servers (default 4476 / 8476)
  *   HEADED=1    watch it
  */
 import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
@@ -20,8 +21,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(HERE, "../apps/widget/dist");
 const REMOTE = process.env.KOSMO_URL;
 
-export const LOCAL_PORT = 4476;
-export const HTTPS_PORT = 8476;
+// override when the defaults are taken (several checkouts or agents on one machine)
+export const LOCAL_PORT = Number(process.env.KOSMO_E2E_PORT ?? 4476);
+export const HTTPS_PORT = Number(process.env.KOSMO_E2E_HTTPS_PORT ?? 8476);
 
 if (!REMOTE && !existsSync(resolve(DIST, "index.html"))) {
   throw new Error("apps/widget/dist is missing: run `npm run build -w @kosmo/widget` in the repo root first");

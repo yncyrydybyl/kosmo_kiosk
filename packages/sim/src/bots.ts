@@ -3,7 +3,7 @@
  * is a pure function of the folded room: it never remembers anything between visits.
  */
 import { C, CLAIM_LEVEL, JINGLE_LEVEL, ORDER_LEVEL, UNLOCK, VEH_COST, buildCost, claimCost, researchCost } from "./content";
-import { caps, fleetMax, home, humDemand, humSupply, kioskLevel, speedPct } from "./economy";
+import { buildCostFor, caps, fleetMax, queueMax, home, humDemand, humSupply, kioskLevel, speedPct } from "./economy";
 import { HUM_NEED, HUM_GIVE } from "./content";
 import { idiv } from "./math";
 import { homePos, moons, travelMs } from "./season";
@@ -49,15 +49,24 @@ export function botCmds(room: Room, me: string, t: number, style: BotStyle = DEF
     jam: budget.jam,
   };
 
-  // 1. builds
-  for (let slot = p.builds.length; slot < C.BUILD_QUEUE && out.length < 8; slot++) {
-    const busy = new Set(p.builds.map((j) => j.id));
-    for (const c of out) if (c.k === "build") busy.add(c.b);
-    const pick = pickBuild(p, lvl, busy, cap);
+  // 1. builds: one level per building first, then a second level when the queue still has room
+  //    (a once-a-day player with catch-up slots, §5)
+  const v: Player = { ...p, bld: { ...p.bld } };
+  const queued = new Map<BuildingId, number>();
+  for (const j of p.builds) {
+    const b = j.id as BuildingId;
+    v.bld[b]++;
+    queued.set(b, (queued.get(b) ?? 0) + 1);
+  }
+  const qMax = queueMax(room.season, p, t);
+  for (let slot = p.builds.length; slot < qMax && out.length < 8; slot++) {
+    const pick = pickBuild(v, lvl, queued, 1, cap) ?? (slot >= C.BUILD_QUEUE ? pickBuild(v, lvl, queued, 2, cap) : null);
     if (!pick) break;
-    const cost = buildCost(pick, p.bld[pick] + 1);
+    const cost = buildCostFor(room.season, p, pick, v.bld[pick] + 1, t);
     if (!afford(spendable, cost)) break;
     take(spendable, cost);
+    v.bld[pick]++;
+    queued.set(pick, (queued.get(pick) ?? 0) + 1);
     out.push({ k: "build", b: pick });
   }
 
@@ -195,8 +204,9 @@ function helpersFor(room: Room, k: number): number {
   return n;
 }
 
-function pickBuild(p: Player, lvl: number, busy: Set<string>, cap: Res): BuildingId | null {
-  const ok = (b: BuildingId) => !busy.has(b) && lvl >= UNLOCK[b] && p.bld[b] < C.MAX_LEVEL[b];
+/** `p.bld` counts queued levels as built; at most `per` queued levels of one building */
+function pickBuild(p: Player, lvl: number, queued: Map<BuildingId, number>, per: number, cap: Res): BuildingId | null {
+  const ok = (b: BuildingId) => (queued.get(b) ?? 0) < per && lvl >= UNLOCK[b] && p.bld[b] < C.MAX_LEVEL[b];
   // power first
   if (ok("wheel")) {
     const demandNext = humDemand(p) + HUM_NEED[Math.min(p.bld.well + 1, 20)]! - HUM_NEED[p.bld.well]!;

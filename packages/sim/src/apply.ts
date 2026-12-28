@@ -4,8 +4,8 @@
  * the widget) and changes nothing. With `p = null` the sender is frozen behind a checkpoint whose own
  * fold already applied the command: only its effects on others are recreated (GAME.md §6).
  */
-import { C, CLAIM_LEVEL, JINGLE_LEVEL, ORDER_LEVEL, UNLOCK, VEH_COST, VEH_TIME, VEH_UNLOCK, buildCost, buildTime, claimCost, researchCost, researchTime } from "./content";
-import { buildSlots, canPay, fleetMax, half, home, kioskLevel, pay, scale, store } from "./economy";
+import { C, CLAIM_LEVEL, JINGLE_LEVEL, ORDER_LEVEL, UNLOCK, VEH_COST, VEH_TIME, VEH_UNLOCK, buildTime, claimCost, researchCost, researchTime } from "./content";
+import { buildCostFor, buildTimeFor, buildSlots, canPay, queueMax, fleetMax, half, home, kioskLevel, pay, scale, store } from "./economy";
 import { idiv } from "./math";
 import { DEPOT, travelMs, type Moon, type Pos } from "./season";
 import type { Cmd, Order, Player, Res, Room, Swarm, Trip } from "./types";
@@ -48,8 +48,8 @@ export function applyCmd(ctx: Ctx, p: Player | null, m: string, cmd: Cmd, t: num
       const L = p.bld[cmd.b] + queued.length + 1;
       if (L > C.MAX_LEVEL[cmd.b]) return "max level";
       if (lvl < UNLOCK[cmd.b]) return "locked";
-      if (p.builds.length >= C.BUILD_QUEUE) return "queue full";
-      const cost = buildCost(cmd.b, L);
+      if (p.builds.length >= queueMax(ctx.room.season, p, t)) return "queue full";
+      const cost = buildCostFor(ctx.room.season, p, cmd.b, L, t);
       if (!canPay(p, cost)) return "not enough";
       pay(p, cost);
       // lanes = build slots; the job starts when its lane is free and the same building's previous level is done
@@ -63,7 +63,7 @@ export function applyCmd(ctx: Ctx, p: Player | null, m: string, cmd: Cmd, t: num
       for (let i = 1; i < lanes.length; i++) if (lanes[i]! < lanes[lane]!) lane = i;
       let start = lanes[lane]! > t ? lanes[lane]! : t;
       for (const j of queued) if (j.end > start) start = j.end;
-      p.builds.push({ id: cmd.b, L, start, end: start + buildTime(cmd.b, L), paid: cost });
+      p.builds.push({ id: cmd.b, L, start, end: start + buildTimeFor(ctx.room.season, p, cmd.b, L, t), paid: cost });
       return null;
     }
     case "research": {
