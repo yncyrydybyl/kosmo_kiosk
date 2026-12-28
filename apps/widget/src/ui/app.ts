@@ -208,7 +208,8 @@ export class App {
       p && [p.bld, p.rcp, p.veh, p.builds.map((j) => j.end), p.research?.end, p.make && [p.make.veh, p.make.n, p.make.done], p.trips.map((x) => x.id + x.landed), p.moons.length, p.look, p.name, p.shift, step(p.res.fizz), step(p.res.crumbs), Math.floor(p.res.jam / 1000)],
       r && [Object.keys(r.players).length, r.swarms.map((x) => [x.k, !!x.result, n >= x.at]), visibleSwarms(r, n).map((x) => x.k), Object.values(r.orders).map((o) => [o.id, Object.keys(o.joins).length, !!o.shares, n >= o.depart]), r.machine.stage, Math.floor(r.machine.progress / 50), r.moonOwner,
         s.me && giftsComing(r, s.me, n).map((x) => x.id), s.me && giftsToMe(r, s.me).map((x) => x.id), p?.swLog[p.swLog.length - 1]?.k],
-      s.news.length, s.stateBlocked, s.canSaveState(), s.power ? 1 : 0, this.seen,
+      // the "Asking the room..." wait on the found button ends by time when nobody answers the hello
+      s.news.length, s.stateBlocked, s.canSaveState(), s.power ? 1 : 0, this.seen, s.syncing(),
     ]);
   }
 
