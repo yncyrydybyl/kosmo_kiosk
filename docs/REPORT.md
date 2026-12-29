@@ -53,7 +53,7 @@ files at the same time. Kosmo Kiosk was added with small, targeted edits next to
 
 | What | How | Result |
 |---|---|---|
-| Unit tests | `npm test` (root, all workspaces) | 48/48 green (6 files) |
+| Unit tests | `npm test` (root, all workspaces) | 48/48 green (6 files); 58/58 after the 2026-12-29 fixes (4.3a) |
 | Types | `npm run typecheck` | green |
 | Widget build | `npm run build -w @kosmo/widget` | green. `dist/` has `index.html`, relative assets and bundled woff/woff2 fonts. The CSP meta has `default-src 'none'` and `script-src 'self'`. The only absolute URLs in `dist/` are inert strings (pixijs.com, matrix.to, github.com, w3.org), and nothing loads from them |
 | Manifest | `jsonschema` (Draft 2020-12) against `docs/specs/game-manifest.schema.json` | valid |
@@ -146,6 +146,29 @@ This issue was handed to this step, but it is **no longer true**. `e2e/` is a tr
 `tests/local.spec.ts`, `tests/sizes.spec.ts`, `tests/element.spec.ts` (real Element, 2 players, plain + E2EE,
 late join, reload) and a README. What remains open is 4.2, plus the fact that `element.spec.ts` was not run in
 this step (4.4).
+
+### 4.3a Multiplayer test fixes (2026-12-29)
+
+From the two-homeserver multiplayer test (Element Web + next.marcade.app, plain and E2EE room v12):
+
+- **E2EE newcomer stuck on "No shift has started"**: the hello went out once. Now it is sent again while
+  `needsSync()` is true (20 s, 40 s, ... up to 5 min, 5 timer retries, plus when a peer's event arrives). A client
+  that opens the game answers a hello it reads in the timeline (≤ 10 min old, no digest since). In an encrypted room
+  without a known season "Start the Late Shift" waits 25 s and a second hello ("Asking the room…"), and in any
+  room it is never offered while checkpoints or acts show a season the client cannot see.
+- **Room v12 creators counted as level 0**: new read-only capability `receive.state_event:m.room.create#`; the sender
+  and `additional_creators` have the highest power in room versions ≥ 12 (and `org.matrix.hydra.11`), so the creator
+  saves checkpoints as state and sees "Let everyone save". New read-only capability
+  `receive.state_event:m.room.encryption#` for the E2EE rule above. **The cabinet manifests still list the old 17
+  capabilities: add the two new ones (19) when `bundle.rev` is updated.** Without them the game falls back to the
+  old behaviour.
+- **Checkpoints fell behind**: a checkpoint is valid at now − 3 min, but it cleared "acted since checkpoint", so the
+  last 3 minutes of moves were never saved. Moves after the checkpoint's cut-off now stay marked as unsaved.
+- **State read order**: the Player's rust-sdk driver returns state from the history, newest first, so the oldest
+  power levels won. State reads and live state updates now keep only the newest event per (type, state key) by
+  `origin_server_ts` (power levels, create, encryption, members, display names).
+- Unit tests for each (`test/store.test.ts` "multiplayer test fixes", `test/net.test.ts`, `test/room.test.ts`);
+  each fails without its fix. `element.spec.ts` gives the found click 60 s for the E2EE wait (not run).
 
 ### 4.4 Smaller points
 
