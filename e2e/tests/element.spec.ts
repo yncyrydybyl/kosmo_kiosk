@@ -99,7 +99,8 @@ for (const kind of ["plain", "e2ee"] as const) {
     test("two players: found a season, both open their kiosks", async ({ browser }) => {
       A = await seatUp(browser, users[R1]!, roomId, base);
       B = await seatUp(browser, users[R2]!, roomId, base);
-      await A.frame.getByTestId("found-season").click();
+      // in the e2ee room the button waits (E2EE_FOUND_WAIT) until the others had time to answer a hello
+      await A.frame.getByTestId("found-season").click({ timeout: 60_000 });
       await expect(A.frame.getByTestId("join-go")).toBeVisible({ timeout: 60_000 });
       await expect(B.frame.getByTestId("join-go")).toBeVisible({ timeout: 60_000 });
       await joinKiosk(A.frame, "Alice");

@@ -24,10 +24,10 @@ import {
   type RawEv, type Room as SimRoom, type SeasonInfo, type Swarm, type Trip,
 } from "@kosmo/sim";
 import { now } from "./clock";
-import { EV, MEMBER, POWER, POWER_SEND } from "./net/capabilities";
+import { CREATE, ENCRYPTION, EV, MEMBER, POWER, POWER_SEND } from "./net/capabilities";
 import { CidSource } from "./net/ids";
 import { reportMedal, reportProgress } from "./net/marcade";
-import { canSendState, openStateFor, type PowerLevels } from "./net/power";
+import { canSendState, creatorsOf, openStateFor, type PowerLevels } from "./net/power";
 import type { Room, RoomEvent } from "./net/room";
 import { DIGEST_EVERY, HELLO_EVERY, JOIN_GRACE, PEER_WINDOW, answerDelay } from "./net/sync";
 
@@ -44,6 +44,14 @@ export const CUT_EVERY = 15 * 60_000;
 export const NEWS_EVERY = 30 * 60_000;
 export const PENDING_TIMEOUT = 3 * 60_000;
 export const CACHE_ACTS = 4_000;
+/** hello retries on a timer while something is still missing: gaps 20 s, 40 s, 80 s, ... up to HELLO_MAX */
+export const HELLO_RETRIES = 5;
+export const HELLO_MAX = 5 * 60_000;
+/** a hello read at load this young, that no digest answered yet, gets an answer */
+export const HELLO_FRESH = 10 * 60_000;
+/** encrypted room, no season known: "found" waits this long after the first hello (and a second hello) */
+export const E2EE_FOUND_WAIT = 25_000;
+export type FoundBlock = "syncing" | "asking" | "waiting";
 export const NEWS_KINDS = ["rush", "stage", "order", "thanks"] as const;
 export type NewsKind = (typeof NEWS_KINDS)[number];
 
@@ -125,6 +133,10 @@ export class Store {
   kiosks: Record<string, Checkpoint> = {};
   news: RoomEvent[] = [];
   power: PowerLevels | null = null;
+  /** room version 12: the creators (highest power, not in power_levels.users) */
+  creators: string[] = [];
+  /** m.room.encryption is set: newcomers and new devices cannot read the history */
+  encrypted = false;
   season: SeasonInfo | null = null;
   /** the confirmed fold (no pending commands) */
   sim: SimRoom | null = null;
@@ -162,6 +174,12 @@ export class Store {
   private lastDigestAt = 0;
   private lastHelloAt = 0;
   private gotDigestSinceHello = false;
+  private firstHelloAt = 0;
+  private helloTries = 0;
+  private helloTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  private peerTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  /** origin_server_ts of the newest state event per (type, state_key): an older one never wins */
+  private stateTs = new Map<string, number>();
   private syncWaiters: (() => void)[] = [];
   private lastCpAt = 0;
   private lastCpHash = -1;
@@ -249,7 +267,7 @@ export class Store {
     const ok = await this.room.ready;
     const safe = <T>(p: Promise<T[]>) => p.catch(() => [] as T[]);
     if (ok) {
-      const [cps, pl, members, seasons, acts, cpTl, news, digests] = await Promise.all([
+      const [cps, pl, members, seasons, acts, cpTl, news, digests, create, enc, hellos] = await Promise.all([
         safe(this.room.readState(EV.kiosk)),
         safe(this.room.readState(POWER, "")),
         safe(this.room.readState(MEMBER)),
@@ -258,17 +276,37 @@ export class Store {
         safe(this.room.readTimeline(EV.kiosk, 100)),
         safe(this.room.readTimeline(EV.news, 40)),
         safe(this.room.readTimeline(EV.digest, 5)),
+        safe(this.room.readState(CREATE, "")),
+        safe(this.room.readState(ENCRYPTION, "")),
+        safe(this.room.readTimeline(EV.hello, 5)),
       ]);
-      for (const e of [...pl, ...members, ...seasons, ...digests, ...cps, ...cpTl, ...acts, ...news]) this.ingest(e, true);
+      for (const e of [...create, ...enc, ...pl, ...members, ...seasons, ...digests, ...cps, ...cpTl, ...acts, ...news]) this.ingest(e, true);
       // fewer acts than asked for: this is the whole history (else only checkpoints + recent acts)
       this.fullHistory = acts.length < ACT_PAGE;
+      this.loaded = true;
+      this.readyAt = Date.now();
+      this.refold();
+      this.answerRecentHello(hellos, digests);
+    } else {
+      this.loaded = true;
+      this.readyAt = Date.now();
+      this.refold();
     }
-    this.loaded = true;
-    this.readyAt = Date.now();
-    this.refold();
     this.emit("load");
     this.saveCacheSoon();
     if (ok && this.room.mode === "matrix" && this.needsSync()) this.hello();
+  }
+
+  /**
+   * Somebody asked for a digest shortly before I opened the game, and nobody answered yet (in an
+   * encrypted room that newcomer may see nothing else): answer it like a live hello.
+   */
+  private answerRecentHello(hellos: RoomEvent[], digests: RoomEvent[]) {
+    if (this.room.mode !== "matrix") return;
+    const t = Date.now();
+    const h = hellos.filter((e) => e.sender !== this.me && t - e.ts < HELLO_FRESH).sort((a, b) => b.ts - a.ts)[0];
+    if (!h || digests.some((d) => d.ts >= h.ts)) return;
+    this.scheduleDigest(h.event_id);
   }
 
   /** After loading: is anything missing that only the other players can tell us? */
@@ -335,7 +373,19 @@ export class Store {
     return sortActs(out);
   }
 
+  /** state events: an older one (by origin_server_ts) never replaces a newer one, whatever the host's order */
+  private freshState(e: RoomEvent): boolean {
+    if (e.state_key === undefined) return true;
+    const k = `${e.type}\u0000${e.state_key}`;
+    const was = this.stateTs.get(k);
+    if (was !== undefined && e.ts < was) return false;
+    this.stateTs.set(k, e.ts);
+    return true;
+  }
+
   ingest(e: RoomEvent, quiet: boolean) {
+    // somebody else is playing right now: if I still miss data, this is a good moment to ask again
+    if (!quiet && e.sender !== this.me && (e.type === EV.act || e.type === EV.season || e.type === EV.kiosk || e.type === EV.news)) this.peerSoon();
     switch (e.type) {
       case EV.season: {
         if (this.seasonEvs.has(e.event_id) || !parseSeasonEv(toRaw(e))) return;
@@ -399,13 +449,22 @@ export class Store {
         return;
       }
       case POWER:
-        if ((e.state_key ?? "") !== "") return;
+        if ((e.state_key ?? "") !== "" || !this.freshState({ ...e, state_key: "" })) return;
         this.power = e.content;
         if (!quiet) this.emit("power");
         return;
+      case CREATE:
+        if ((e.state_key ?? "") !== "" || !this.freshState({ ...e, state_key: "" })) return;
+        this.creators = creatorsOf(e);
+        if (!quiet) this.emit("power");
+        return;
+      case ENCRYPTION:
+        if ((e.state_key ?? "") !== "" || !this.freshState({ ...e, state_key: "" })) return;
+        this.encrypted = typeof e.content.algorithm === "string" && !!e.content.algorithm;
+        return;
       case MEMBER: {
         const uid = e.state_key;
-        if (!uid) return;
+        if (!uid || !this.freshState(e)) return;
         const isJoin = e.content.membership === "join";
         const isNew = isJoin && !this.joined.has(uid);
         if (isJoin) this.joined.add(uid);
@@ -466,7 +525,7 @@ export class Store {
     if (!this.loaded) return;
     if (!this.folder || !this.season || a.season !== this.season.n) {
       // an act of a season we do not know: we miss its founding event
-      if (a.season > (this.season?.n ?? 0)) this.hello();
+      if (a.season > (this.season?.n ?? 0)) this.hello(true);
       this.refoldSoon();
       return;
     }
@@ -807,10 +866,39 @@ export class Store {
     return now() >= seasonEnd(s) ? s.n + 1 : null;
   }
 
+  /**
+   * Why "found a season" must wait (null: it may go ahead):
+   *   syncing  our hello was just sent, a digest may come any moment
+   *   asking   encrypted room, no season known: the others get time (and a second hello) to answer,
+   *            because a newcomer or a new device there cannot read the history
+   *   waiting  checkpoints or acts of a season I do not know: one is running, only a digest helps
+   */
+  foundBlocked(): FoundBlock | null {
+    if (!this.loaded || this.nextSeasonNumber() === null) return null;
+    if (this.hiddenSeason()) return "waiting";
+    if (this.syncing()) return "syncing";
+    if (this.encrypted && this.room.mode === "matrix" && !this.season && this.firstHelloAt && (this.helloTries < 2 || Date.now() - this.firstHelloAt < E2EE_FOUND_WAIT)) return "asking";
+    return null;
+  }
+
+  /** a newer season than the one I know shows in checkpoints or acts (its founding event is missing) */
+  private hiddenSeason(): boolean {
+    const known = this.season?.n ?? 0;
+    const t = now();
+    for (const cp of Object.values(this.kiosks)) if (cp.season > known && cp.at > t - C.SEASON_MS) return true;
+    for (const e of this.acts.values()) {
+      const a = this.parse(e);
+      if (a && a.season > known && a.ts > t - C.SEASON_MS) return true;
+    }
+    return false;
+  }
+
   async foundSeason(): Promise<boolean> {
     await this.syncWait();
     const n = this.nextSeasonNumber();
     if (n === null) return false;
+    const b = this.foundBlocked();
+    if (b === "asking" || b === "waiting") return false;
     try {
       await this.room.send(EV.season, { v: 1, n });
       return true;
@@ -823,7 +911,7 @@ export class Store {
 
   /** null = unknown, try state first */
   canSaveState(): boolean | null {
-    return canSendState(this.power, this.me, EV.kiosk);
+    return canSendState(this.power, this.me, EV.kiosk, this.creators);
   }
 
   private checkpointSoon(ms: number) {
@@ -865,7 +953,8 @@ export class Store {
     if (cp.hash === this.lastCpHash && !force) return false;
     this.lastCpAt = Date.now();
     this.lastCpHash = cp.hash;
-    this.actedSinceCp = false;
+    // the checkpoint is valid at now - CHECKPOINT_SAFE: moves after that are not in it yet
+    this.actedSinceCp = this.movesAfter(cp.at);
     this.addCheckpoint(this.me, cp, false);
     if (!this.stateBlocked && this.canSaveState() !== false) {
       try {
@@ -884,6 +973,17 @@ export class Store {
     }
   }
 
+  /** do I have moves the checkpoint at `at` does not contain (later acts, or still pending)? */
+  movesAfter(at: number): boolean {
+    if (this.pending.length) return true;
+    const n = this.season?.n;
+    for (const e of this.acts.values()) {
+      if (e.sender !== this.me || e.origin_server_ts <= at) continue;
+      if (this.parse(e)?.season === n) return true;
+    }
+    return false;
+  }
+
   /** every 10 min while playing (the app calls it from its timer) */
   maybeCheckpoint() {
     if (this.actedSinceCp && Date.now() - this.lastCpAt >= CHECKPOINT_EVERY) void this.saveCheckpoint();
@@ -899,7 +999,7 @@ export class Store {
   /** Can I let every member save their kiosk as room state (I may change power levels and they may not)? */
   canOpenState(): boolean {
     if (this.room.mode !== "matrix" || !this.power || !this.room.requestMore) return false;
-    return canSendState(this.power, this.me, POWER) === true && openStateFor(this.power, EV.kiosk) !== null;
+    return canSendState(this.power, this.me, POWER, this.creators) === true && openStateFor(this.power, EV.kiosk) !== null;
   }
 
   /** Raise nothing, lower io.kosmo_kiosk.kiosk to level 0. Asks for the capability only now. */
@@ -921,12 +1021,53 @@ export class Store {
 
   // ------------------------------------------------------------ hello + digest
 
-  /** Ask the room for a digest (rate limited). */
-  hello() {
-    if (this.room.mode !== "matrix" || Date.now() - this.lastHelloAt < HELLO_EVERY) return;
+  /** the gap before the next hello: HELLO_EVERY, doubling with every unanswered one, at most HELLO_MAX */
+  private helloGap() {
+    return Math.min(HELLO_EVERY * 2 ** Math.max(0, this.helloTries - 1), HELLO_MAX);
+  }
+
+  /**
+   * Ask the room for a digest (rate limited: HELLO_EVERY, backing off while nothing helps; `urgent`
+   * only waits HELLO_EVERY). While something is still missing it is sent again on a backoff timer,
+   * because nobody may have had the game open when the first one went out. Returns whether it went.
+   */
+  hello(urgent = false): boolean {
+    if (this.room.mode !== "matrix") return false;
+    const gap = urgent ? HELLO_EVERY : Math.max(HELLO_EVERY, this.helloGap());
+    if (this.lastHelloAt && Date.now() - this.lastHelloAt < gap) return false;
     this.lastHelloAt = Date.now();
+    if (!this.firstHelloAt) this.firstHelloAt = this.lastHelloAt;
+    this.helloTries++;
     this.gotDigestSinceHello = false;
     void this.room.send(EV.hello, { v: 1 }).catch(() => undefined);
+    this.scheduleHelloRetry();
+    return true;
+  }
+
+  private scheduleHelloRetry() {
+    if (this.helloTimer) clearTimeout(this.helloTimer);
+    this.helloTimer = 0;
+    if (this.helloTries > HELLO_RETRIES) return;
+    this.helloTimer = setTimeout(() => {
+      this.helloTimer = 0;
+      this.helloAgain();
+    }, this.helloGap());
+  }
+
+  /** send another hello if something is still missing; forget the backoff once nothing is */
+  private helloAgain() {
+    if (!this.loaded || this.room.mode !== "matrix") return;
+    if (this.needsSync()) this.hello();
+    else this.helloTries = 0;
+  }
+
+  private peerSoon() {
+    if (this.peerTimer || !this.loaded || this.room.mode !== "matrix" || !this.lastHelloAt) return;
+    // after the refold (60 ms), so needsSync() sees what this event brought
+    this.peerTimer = setTimeout(() => {
+      this.peerTimer = 0;
+      this.helloAgain();
+    }, 200);
   }
 
   /** A hello of ours is waiting for its first digest. */

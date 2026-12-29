@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { capabilities } from "../src/net/capabilities";
-import { LOCAL_LOG, LOCAL_LOG_MAX, LocalRoom, MatrixRoom, localId, toEv, type RoomEvent } from "../src/net/room";
+import { LOCAL_LOG, LOCAL_LOG_MAX, LocalRoom, MatrixRoom, localId, newestState, toEv, type RoomEvent } from "../src/net/room";
 import { MemoryStorage, flush } from "./helpers";
 
 /** an in-memory BroadcastChannel: every channel of the bus gets the others' messages */
@@ -178,6 +178,32 @@ describe("MatrixRoom", () => {
     api.approved.add("cap.x");
     expect(await r.requestMore(["cap.x"])).toBe(true);
     expect(api.requestCapabilities).toHaveBeenCalledWith(["cap.x"]);
+  });
+
+  it("keeps only the newest state per key, whatever order the host answers in (MP setup problem 1)", async () => {
+    // the Marcade Player's rust-sdk driver answers read_events with a state key from /messages, newest first
+    const { api } = fakeApi();
+    api.readStateEvents.mockResolvedValue([
+      { type: "m.room.power_levels", sender: "@a:x", state_key: "", content: { users_default: 0, events: { "io.kosmo_kiosk.kiosk": 0 } }, event_id: "$new", origin_server_ts: 300 },
+      { type: "m.room.power_levels", sender: "@a:x", state_key: "", content: { users_default: 0 }, event_id: "$mid", origin_server_ts: 200 },
+      { type: "m.room.power_levels", sender: "@a:x", state_key: "", content: {}, event_id: "$old", origin_server_ts: 100 },
+    ]);
+    const r = new MatrixRoom(api as never, q("widgetId=w&userId=@me:x"));
+    expect((await r.readState("m.room.power_levels", "")).map((e) => e.event_id)).toEqual(["$new"]);
+    // oldest first works the same
+    api.readStateEvents.mockResolvedValue([
+      { type: "m.room.member", sender: "@b:x", state_key: "@b:x", content: { displayname: "Old Bea" }, event_id: "$m1", origin_server_ts: 1 },
+      { type: "m.room.member", sender: "@c:x", state_key: "@c:x", content: { displayname: "Cy" }, event_id: "$m3", origin_server_ts: 3 },
+      { type: "m.room.member", sender: "@b:x", state_key: "@b:x", content: { displayname: "Bea" }, event_id: "$m2", origin_server_ts: 2 },
+    ]);
+    expect((await r.readState("m.room.member")).map((e) => e.event_id).sort()).toEqual(["$m2", "$m3"]);
+    // a live name never goes back to an older one
+    api.fire("action:update_state", { state: [{ type: "m.room.member", sender: "@b:x", state_key: "@b:x", content: { displayname: "Bea 2" }, event_id: "$m4", origin_server_ts: 10 }] });
+    api.fire("action:update_state", { state: [{ type: "m.room.member", sender: "@b:x", state_key: "@b:x", content: { displayname: "Bea 0" }, event_id: "$m0", origin_server_ts: 5 }] });
+    expect(r.names.get("@b:x")).toBe("Bea 2");
+    const e = (id: string, key: string, ts: number): RoomEvent => ({ type: "t", sender: "@a:x", content: {}, event_id: id, ts, state_key: key });
+    expect(newestState([e("$1", "a", 5), e("$2", "a", 9), e("$3", "b", 1), e("$4", "a", 9)]).map((x) => x.event_id)).toEqual(["$2", "$3"]);
+    await flush();
   });
 
   it("normalises raw events", () => {

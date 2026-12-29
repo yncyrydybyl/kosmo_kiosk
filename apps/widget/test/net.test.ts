@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseShift } from "../src/clock";
 import { CidSource } from "../src/net/ids";
 import { reportMedal, reportProgress, resetReported } from "../src/net/marcade";
-import { canSendState, openStateFor } from "../src/net/power";
+import { canSendState, creatorsOf, creatorsRule, openStateFor, userLevel } from "../src/net/power";
 import { answerDelay, responderRank } from "../src/net/sync";
 import { MemoryStorage } from "./helpers";
 
@@ -72,6 +72,36 @@ describe("power levels", () => {
     expect(next.events).toEqual({ "m.room.power_levels": 100, "io.kosmo_kiosk.kiosk": 0 });
     expect(next.users).toEqual(pl.users);
     expect(openStateFor(next, "io.kosmo_kiosk.kiosk")).toBeNull();
+  });
+});
+
+describe("power levels in room version 12 (MP report bug 2)", () => {
+  // what the e2ee test room had: the creator is not listed in power_levels.users
+  const pl = { users: { "@mod:x": 50 }, users_default: 0, state_default: 50, events: { "m.room.power_levels": 100 } };
+  const create = (v: string | undefined, extra?: unknown) => ({
+    sender: "@dora:x",
+    content: { ...(v ? { room_version: v } : {}), ...(extra !== undefined ? { additional_creators: extra } : {}) } as Record<string, unknown>,
+  });
+  it("gives the creator and additional_creators the highest power in v12", () => {
+    const creators = creatorsOf(create("12", ["@mira:y", 7]));
+    expect(creators).toEqual(["@dora:x", "@mira:y"]);
+    expect(userLevel(pl, "@dora:x", creators)).toBe(Infinity);
+    expect(canSendState(pl, "@dora:x", "io.kosmo_kiosk.kiosk", creators)).toBe(true);
+    expect(canSendState(pl, "@mira:y", "m.room.power_levels", creators)).toBe(true);
+    expect(canSendState(null, "@dora:x", "m.room.power_levels", creators)).toBe(true);
+    expect(canSendState(pl, "@mod:x", "io.kosmo_kiosk.kiosk", creators)).toBe(true);
+    expect(canSendState(pl, "@nils:y", "io.kosmo_kiosk.kiosk", creators)).toBe(false);
+    // before the fix the creator counted as users_default
+    expect(canSendState(pl, "@dora:x", "io.kosmo_kiosk.kiosk")).toBe(false);
+  });
+  it("keeps the old rule for older and unknown room versions", () => {
+    expect(creatorsOf(create("11"))).toEqual([]);
+    expect(creatorsOf(create(undefined))).toEqual([]);
+    expect(creatorsOf(null)).toEqual([]);
+    expect(creatorsRule("13")).toBe(true);
+    expect(creatorsRule("org.matrix.hydra.11")).toBe(true);
+    expect(creatorsRule("com.example.custom")).toBe(false);
+    expect(canSendState(pl, "@dora:x", "io.kosmo_kiosk.kiosk", creatorsOf(create("10")))).toBe(false);
   });
 });
 

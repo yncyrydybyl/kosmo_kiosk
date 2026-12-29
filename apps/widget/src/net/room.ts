@@ -11,7 +11,10 @@
  *   io.kosmo_kiosk.digest   timeline: what a client knows (checkpoints + recent acts), for late
  *                           joiners, reloads in busy rooms and new members of E2EE rooms
  *
- * Read only: m.room.member (names, joins), m.room.power_levels (state or timeline for checkpoints).
+ * Read only: m.room.member (names, joins), m.room.power_levels (state or timeline for checkpoints),
+ * m.room.create (room version 12 creators have the highest power), m.room.encryption (E2EE room).
+ * State reads keep only the newest event per (type, state_key) by origin_server_ts: some hosts (the
+ * Marcade Player's rust-sdk driver) answer read_events with a state key from the history, newest first.
  * The power-levels SEND capability is only requested later, when an admin presses "Let everyone
  * save" (requestMore). Plus, only in Element Web/Desktop: io.element.widgets.layout (state, key "")
  * to maximise the widget where the browser does not allow the Fullscreen API (ui/fullscreen.ts).
@@ -70,6 +73,21 @@ export const toEv = (e: IRoomEvent | Record<string, unknown>): RoomEvent | null 
   };
 };
 
+/**
+ * The newest event per (type, state_key) by origin_server_ts, so the result does not depend on the
+ * order the host returns state in. On equal timestamps the first one listed wins.
+ */
+export function newestState(evs: RoomEvent[]): RoomEvent[] {
+  const best = new Map<string, RoomEvent>();
+  for (const e of evs) {
+    if (e.state_key === undefined) continue;
+    const k = `${e.type}\u0000${e.state_key}`;
+    const was = best.get(k);
+    if (!was || e.ts > was.ts) best.set(k, e);
+  }
+  return [...best.values()];
+}
+
 // ---------------------------------------------------------------- Matrix
 
 export class MatrixRoom implements Room {
@@ -88,6 +106,8 @@ export class MatrixRoom implements Room {
    *  the capabilities are approved, often before the store is up). Flushed to the first listener. */
   private buf: RoomEvent[] | null = [];
   private langSubs: ((l?: string) => void)[] = [];
+  /** origin_server_ts of the member event a name came from (an older one never overwrites it) */
+  private nameTs = new Map<string, number>();
 
   /** Must run synchronously at module load: Element sends its capabilities request once, on iframe load. */
   constructor(private api: WidgetApi, q: URLSearchParams) {
@@ -141,13 +161,7 @@ export class MatrixRoom implements Room {
   }
 
   private emit(e: RoomEvent) {
-    if (e.type === MEMBER && e.state_key) {
-      const n = e.content.displayname;
-      if (typeof n === "string" && n) {
-        this.names.set(e.state_key, n);
-        if (e.state_key === this.me) this.myName = n;
-      }
-    }
+    if (e.type === MEMBER && e.state_key) this.setName(e);
     if (this.buf) {
       if (this.buf.length < 2000) this.buf.push(e);
       return;
@@ -155,13 +169,20 @@ export class MatrixRoom implements Room {
     this.subs.forEach((f) => f(e));
   }
 
+  private setName(e: RoomEvent) {
+    const uid = e.state_key;
+    if (!uid || e.ts < (this.nameTs.get(uid) ?? -Infinity)) return;
+    this.nameTs.set(uid, e.ts);
+    const n = e.content.displayname;
+    if (typeof n === "string" && n) {
+      this.names.set(uid, n);
+      if (uid === this.me) this.myName = n;
+    }
+  }
+
   private async loadNames() {
     try {
-      for (const e of await this.readState(MEMBER)) {
-        const n = e.content.displayname;
-        if (e.state_key && typeof n === "string" && n) this.names.set(e.state_key, n);
-        if (e.state_key === this.me && typeof n === "string" && n) this.myName = n;
-      }
+      for (const e of await this.readState(MEMBER)) this.setName(e);
     } catch {
       /* names are cosmetic */
     }
@@ -174,7 +195,7 @@ export class MatrixRoom implements Room {
   async readState(type: string, stateKey?: string) {
     // never pass a room id: Element would treat it as cross-room access (playbook B2.1)
     const r = await this.api.readStateEvents(type, 200, stateKey);
-    return r.map(toEv).filter((e): e is RoomEvent => !!e);
+    return newestState(r.map(toEv).filter((e): e is RoomEvent => !!e && e.type === type));
   }
   async readTimeline(type: string, limit: number) {
     const r = await this.api.readRoomEvents(type, limit);

@@ -15,6 +15,10 @@ export type EvType = (typeof EV)[keyof typeof EV];
 
 export const POWER = "m.room.power_levels";
 export const MEMBER = "m.room.member";
+/** room version 12: the creators (sender + additional_creators) have the highest power (net/power.ts) */
+export const CREATE = "m.room.create";
+/** an encrypted room: newcomers and new devices cannot read the history, so never found a season blind */
+export const ENCRYPTION = "m.room.encryption";
 /** Element's room widget layout (containers top/right/center; "center" = maximised). */
 export const LAYOUT = "io.element.widgets.layout";
 
@@ -42,6 +46,8 @@ export function capabilities(clientId: string): string[] {
     `${C}.receive.state_event:${EV.kiosk}`,
     `${C}.receive.state_event:${MEMBER}`,
     `${C}.receive.state_event:${POWER}#`,
+    `${C}.receive.state_event:${CREATE}#`,
+    `${C}.receive.state_event:${ENCRYPTION}#`,
   ];
   for (const t of [EV.season, EV.act, EV.kiosk, EV.news, EV.hello, EV.digest]) out.push(`${C}.send.event:${t}`, `${C}.receive.event:${t}`);
   if (layoutCapable(clientId)) out.push(LAYOUT_SEND, LAYOUT_RECEIVE);

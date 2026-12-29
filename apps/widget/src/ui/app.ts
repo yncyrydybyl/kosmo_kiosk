@@ -209,7 +209,7 @@ export class App {
       r && [Object.keys(r.players).length, r.swarms.map((x) => [x.k, !!x.result, n >= x.at]), visibleSwarms(r, n).map((x) => x.k), Object.values(r.orders).map((o) => [o.id, Object.keys(o.joins).length, !!o.shares, n >= o.depart]), r.machine.stage, Math.floor(r.machine.progress / 50), r.moonOwner,
         s.me && giftsComing(r, s.me, n).map((x) => x.id), s.me && giftsToMe(r, s.me).map((x) => x.id), p?.swLog[p.swLog.length - 1]?.k],
       // the "Asking the room..." wait on the found button ends by time when nobody answers the hello
-      s.news.length, s.stateBlocked, s.canSaveState(), s.power ? 1 : 0, this.seen, s.syncing(),
+      s.news.length, s.stateBlocked, s.canSaveState(), s.power ? 1 : 0, this.seen, s.foundBlocked(),
     ]);
   }
 
@@ -412,12 +412,19 @@ export class App {
     }
   }
 
+  /** the label and state of a "found a season" button: it waits while the room may still answer */
+  private foundBtn(label: string, testid: string) {
+    const b = this.store.foundBlocked();
+    const text = b === "waiting" ? t("season.waiting") : b ? t("syncing") : label;
+    return `<button class="btn big pink" data-act="found" data-testid="${testid}"${b ? " disabled" : ""}>${text}</button>`;
+  }
+
   private noSeasonHtml() {
-    const syncing = this.store.syncing();
+    const waiting = this.store.foundBlocked() === "waiting";
     return `<div class="card hero center">
       <img class="hero-img" src="${nomlingIcon(0, "happy")}" alt="">
-      <h2>${t("season.none")}</h2><p>${t("season.noneSub")}</p>
-      <button class="btn big pink" data-act="found" data-testid="found-season"${syncing ? " disabled" : ""}>${syncing ? t("syncing") : t("season.found")}</button>
+      <h2>${t(waiting ? "season.hidden" : "season.none")}</h2><p>${t(waiting ? "season.hiddenSub" : "season.noneSub")}</p>
+      ${this.foundBtn(t("season.found"), "found-season")}
     </div>`;
   }
 
@@ -435,7 +442,7 @@ export class App {
         <li><b>${rc.served}</b>${t("recap.served")}</li><li><b>${rc.gifts}</b>${t("recap.gifts")}</li>
         <li><b>${rc.orders}</b>${t("recap.orders")}</li><li><b>${rc.stages}/5</b>${t("recap.stages")}</li>
         ${rc.helper ? `<li><b>${esc(s.name(rc.helper))}</b>${t("recap.helper")}</li>` : ""}</ul>` : ""}
-      ${next ? `<button class="btn big pink" data-act="found" data-testid="next-season">${t("season.next", { n: next })}</button>` : ""}
+      ${next ? this.foundBtn(t("season.next", { n: next }), "next-season") : ""}
     </div>`;
   }
 

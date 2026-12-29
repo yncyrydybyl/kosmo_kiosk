@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { C, Folder, actContent, fold, labName, parseAct, parseCheckpoint, simulateSeason, stateHash, type ActEv } from "@kosmo/sim";
-import { EV, POWER } from "../src/net/capabilities";
+import { CREATE, ENCRYPTION, EV, POWER } from "../src/net/capabilities";
 import { resetReported } from "../src/net/marcade";
 import type { RoomEvent } from "../src/net/room";
-import { BATCH_MS, CHECKPOINT_SAFE, CUT_LAG, FIRST_CHECKPOINT_DELAY, NEWS_EVERY, Store, type StoreFx } from "../src/state";
+import { BATCH_MS, CHECKPOINT_EVERY, CHECKPOINT_SAFE, CUT_LAG, E2EE_FOUND_WAIT, FIRST_CHECKPOINT_DELAY, NEWS_EVERY, Store, type StoreFx } from "../src/state";
 import { FakeRoom, Hub, MemoryStorage, flush, shuffle, type FakeOpts } from "./helpers";
 
 const T0 = Date.UTC(2026, 11, 27, 9, 0, 0);
@@ -384,5 +384,171 @@ describe("store: medals, rejections, news", () => {
     await flush();
     expect(hub.sent(EV.news).map((e) => e.content.k)).toEqual(["rush", "order"]);
     expect(a.news.length).toBe(2);
+  });
+});
+
+describe("store: multiplayer test fixes", () => {
+  const encrypt = (hub: Hub) =>
+    hub.inject({ type: ENCRYPTION, sender: "@a:x", state_key: "", event_id: "$enc", ts: 1, content: { algorithm: "m.megolm.v1.aes-sha2" } }, false);
+
+  /** a and b play season 1 in an e2ee room where members may not save state (checkpoints go to the encrypted timeline) */
+  async function e2eeGame(hub: Hub) {
+    encrypt(hub);
+    const sa = new MemoryStorage();
+    const a = await player(hub, "@a:x", { forbidState: true }, sa);
+    const b = await player(hub, "@b:x", { forbidState: true });
+    await step(E2EE_FOUND_WAIT + 1000); // a fresh encrypted room: "found" waits for answers first
+    const p = a.foundSeason();
+    await step(200);
+    expect(await p).toBe(true);
+    await step(200);
+    a.command({ k: "look", sign: 1, awning: 2, name: "Ann" });
+    b.command({ k: "look", sign: 3, awning: 4, name: "Bob" });
+    await step(BATCH_MS + FIRST_CHECKPOINT_DELAY + 500);
+    for (const s of [a, b]) s.leave();
+    await step(2000);
+    (a.room as FakeRoom).disconnect();
+    (b.room as FakeRoom).disconnect();
+    return { a, b, sa };
+  }
+
+  it("bug 1: an e2ee newcomer alone in the game keeps asking until somebody opens it, and does not found blind", async () => {
+    const hub = new Hub();
+    const { a, sa } = await e2eeGame(hub);
+    // dora on a new device: nothing readable, nobody has the game open
+    const d = await player(hub, "@d:x", { readLimit: 0 });
+    expect(d.season).toBeNull();
+    expect(d.encrypted).toBe(true);
+    const hellos = () => hub.sent(EV.hello).filter((e) => e.sender === "@d:x").length;
+    expect(hellos()).toBe(1);
+    expect(d.foundBlocked()).toBe("syncing");
+    await step(5_000);
+    expect(d.foundBlocked()).toBe("asking"); // no "Start the Late Shift" yet in an encrypted room
+    expect(await d.foundSeason()).toBe(false);
+    expect(hub.sent(EV.season).length).toBe(1);
+    await step(16_000);
+    expect(hellos()).toBe(2); // asked again after HELLO_EVERY
+    // Ann opens the game again; her client cannot read dora's old hellos (only her cache)
+    const a2 = await player(hub, "@a:x", { readLimit: 0 }, sa);
+    expect(a2.season!.id).toBe(a.season!.id);
+    await step(40_000 + 12_000); // dora's next hello (backoff 40 s) and Ann's digest
+    expect(hellos()).toBe(3);
+    d.tick();
+    a2.tick();
+    expect(d.season!.id).toBe(a.season!.id);
+    expect(Object.keys(d.sim!.players).sort()).toEqual(["@a:x", "@b:x"]);
+    expect(stateHash(d.sim!)).toBe(stateHash(a2.sim!));
+    expect(d.foundBlocked()).toBeNull();
+    // caught up: no more hellos
+    await step(10 * 60_000);
+    expect(hellos()).toBe(3);
+  });
+
+  it("bug 1: a player who opens the game answers a hello sent shortly before", async () => {
+    const hub = new Hub();
+    const { a, sa } = await e2eeGame(hub);
+    const d = await player(hub, "@d:x", { readLimit: 0 });
+    await step(8_000);
+    const a2 = await player(hub, "@a:x", {}, sa); // can read the room (and dora's hello)
+    await step(6_000);
+    expect(hub.sent(EV.hello).filter((e) => e.sender === "@d:x").length).toBe(1);
+    d.tick();
+    expect(d.season!.id).toBe(a.season!.id);
+    expect(a2.season!.id).toBe(a.season!.id);
+  });
+
+  it("bug 1: a fresh encrypted room can still found a season, after the others had time to answer", async () => {
+    const hub = new Hub();
+    encrypt(hub);
+    const a = await player(hub, "@a:x");
+    expect(a.foundBlocked()).toBe("syncing");
+    await step(E2EE_FOUND_WAIT - 1000);
+    expect(a.foundBlocked()).toBe("asking");
+    await step(1500);
+    expect(a.foundBlocked()).toBeNull();
+    const p = a.foundSeason();
+    await step(200);
+    expect(await p).toBe(true);
+    await step(200);
+    expect(a.season).not.toBeNull();
+    // a plain room is not held back
+    const hub2 = new Hub();
+    const b = await player(hub2, "@b:x");
+    await step(4100);
+    expect(b.foundBlocked()).toBeNull();
+  });
+
+  it("bug 1: does not offer a new season while checkpoints show one it cannot see", async () => {
+    const hub = new Hub();
+    const a = await player(hub, "@a:x");
+    await found(a);
+    a.command({ k: "look", sign: 1, awning: 2, name: "Ann" });
+    await step(BATCH_MS + FIRST_CHECKPOINT_DELAY + 500);
+    expect(hub.sent(EV.kiosk).filter((e) => e.state_key === "@a:x").length).toBe(1);
+    (a.room as FakeRoom).disconnect();
+    // the kiosk state is readable, the season event is not
+    const c = await player(hub, "@c:x", { readLimit: 0 });
+    await step(5_000);
+    expect(c.season).toBeNull();
+    expect(c.foundBlocked()).toBe("waiting");
+    expect(await c.foundSeason()).toBe(false);
+    expect(hub.sent(EV.season).length).toBe(1);
+  });
+
+  it("bug 2: the creator of a room version 12 room may save state and open it for everyone", async () => {
+    const hub = new Hub();
+    hub.inject({ type: CREATE, sender: "@a:x", state_key: "", event_id: "$create", ts: 1, content: { room_version: "12" } }, false);
+    hub.inject({ type: POWER, sender: "@a:x", state_key: "", event_id: "$pl", ts: 2, content: { users: {}, users_default: 0, state_default: 50, events: {} } }, false);
+    const a = await player(hub, "@a:x");
+    const b = await player(hub, "@b:x");
+    expect(a.creators).toEqual(["@a:x"]);
+    expect(a.canSaveState()).toBe(true);
+    expect(b.canSaveState()).toBe(false);
+    await found(a);
+    a.command({ k: "look", sign: 1, awning: 2, name: "Ann" });
+    await step(BATCH_MS + FIRST_CHECKPOINT_DELAY + 500);
+    expect(hub.sent(EV.kiosk).filter((e) => e.state_key === "@a:x").length).toBe(1);
+    // not in a v11 room
+    const hub2 = new Hub();
+    hub2.inject({ type: CREATE, sender: "@a:x", state_key: "", event_id: "$create", ts: 1, content: { room_version: "11" } }, false);
+    hub2.inject({ type: POWER, sender: "@a:x", state_key: "", event_id: "$pl", ts: 2, content: { users: {}, users_default: 0, state_default: 50, events: {} } }, false);
+    expect((await player(hub2, "@a:x")).canSaveState()).toBe(false);
+  });
+
+  it("bug 3: moves made after the checkpoint's cut-off are saved by the next checkpoint", async () => {
+    const hub = new Hub();
+    const a = await player(hub, "@a:x");
+    await found(a);
+    a.command({ k: "look", sign: 1, awning: 2, name: "Ann" });
+    await step(BATCH_MS + FIRST_CHECKPOINT_DELAY + 500);
+    const cps = () => hub.sent(EV.kiosk).filter((e) => e.state_key === "@a:x").map((e) => parseCheckpoint(e.content, 1)!);
+    expect(cps().length).toBe(1);
+    await step(CHECKPOINT_EVERY - 60_000);
+    a.command({ k: "build", b: "well" });
+    await step(BATCH_MS + 60_000);
+    a.maybeCheckpoint(); // 10 min after the first one: valid at now - 3 min, before the build
+    await flush();
+    expect(cps().length).toBe(2);
+    const built = (cp: { player: { builds: unknown[]; bld: Record<string, number> } }) => cp.player.builds.length > 0 || cp.player.bld.well > cps()[0]!.player.bld.well;
+    expect(built(cps()[1]!)).toBe(false);
+    await step(CHECKPOINT_EVERY);
+    a.maybeCheckpoint(); // the build is still unsaved: written now
+    await flush();
+    expect(cps().length).toBe(3);
+    expect(built(cps()[2]!)).toBe(true);
+    await step(CHECKPOINT_EVERY);
+    a.maybeCheckpoint(); // nothing new
+    await flush();
+    expect(cps().length).toBe(3);
+  });
+
+  it("keeps the newest power levels whatever order they arrive in", async () => {
+    const hub = new Hub();
+    const a = await player(hub, "@a:x");
+    const pl = (id: string, ts: number, kiosk: number): RoomEvent => ({ type: POWER, sender: "@x:x", state_key: "", event_id: id, ts, content: { users_default: 0, events: { [EV.kiosk]: kiosk } } });
+    hub.inject(pl("$new", Date.now(), 0));
+    hub.inject(pl("$old", Date.now() - 60_000, 50));
+    await flush();
+    expect(a.canSaveState()).toBe(true);
   });
 });

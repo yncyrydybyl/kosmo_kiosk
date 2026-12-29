@@ -23,6 +23,8 @@ Requested synchronously at module load, before `api.start()` (`src/net/room.ts`,
 | `org.matrix.msc2762.receive.state_event:io.kosmo_kiosk.kiosk` | read everybody's checkpoints: the fold restarts from them instead of the whole 21-day history |
 | `org.matrix.msc2762.receive.state_event:m.room.member` | display names for the kiosk signs and the room list; new members get a digest |
 | `org.matrix.msc2762.receive.state_event:m.room.power_levels#` | read only (state key `""`): decide up front whether checkpoints go to room state or to the timeline (no 403 on every save) |
+| `org.matrix.msc2762.receive.state_event:m.room.create#` | read only: in room version 12 the creator and `additional_creators` have the highest power without being listed in the power levels, so the creator can save state and use "Let everyone save" |
+| `org.matrix.msc2762.receive.state_event:m.room.encryption#` | read only: in an encrypted room a newcomer or new device cannot read the history, so the game keeps asking for a digest and does not offer "Start the Late Shift" before the others had a chance to answer |
 | `org.matrix.msc2762.send.event:io.kosmo_kiosk.season` | found a season (the first valid one by server time and event id wins) |
 | `org.matrix.msc2762.receive.event:io.kosmo_kiosk.season` | learn the season seed and start time |
 | `org.matrix.msc2762.send.event:io.kosmo_kiosk.act` | your commands: builds, vehicles, recipes, rush help, gifts, moon claims, Big Orders, Vending Machine goods, kiosk look |
